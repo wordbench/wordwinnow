@@ -45,6 +45,9 @@ from rich.console import (
 from rich.text import (
     Text,
 )
+from rich.theme import (
+    Theme,
+)
 from typer import (
     Argument,
     BadParameter,
@@ -249,10 +252,21 @@ for (
 # An option's declaration such as `"--detail"` stays positional in every `Option(` below: the slot is spelled
 # `default`, but inside `Annotated` Typer reads a string there as the first option declaration, so naming it
 # `default=` would name the argument after something it is not.
-_console: Final = Console()
+_console: Final = Console(
+    highlight=False,
+)
 
+# NOTE:
+# The console the line and the panel draw on and the errors print through; Rich draws the marker of a frame taller
+# than the terminal bold red, so it is made dim here, as the rest of the line is drawn without hue.
 _errors: Final = Console(
+    theme=Theme(
+        styles={
+            "live.ellipsis": "dim",
+        },
+    ),
     stderr=True,
+    highlight=False,
 )
 
 # NOTE:
@@ -362,7 +376,7 @@ def _fail(
     # NOTE:
     # What an error echoes back prints as it was given, a bracket and a final backslash included: the prefix is a
     # `Text` and the message prints with markup off, so that Rich reads no markup in it, emoji codes are left alone,
-    # and the highlighting of a URL or a number stays what it was.
+    # and the message prints with no hue but the prefix's.
     #
     # The line is one physical line whatever the width of the output, which `soft_wrap` keeps and the escapes make
     # true of a message that holds a line feed, so that an answer cannot break the line or drive the terminal.

@@ -65,7 +65,6 @@ from rich.progress import (
     SpinnerColumn,
     Task,
     TaskID,
-    TimeElapsedColumn,
 )
 from rich.table import (
     Column,
@@ -212,15 +211,11 @@ _ELAPSED_ROW: Final = (
 )
 
 # NOTE:
-# The styles of the stage's bar: Rich's own, and, for a line drawn without hue, none, with the part that is left dim
-# so that the bar still shows how far the stage has come.
+# The styles of the stage's bar: none for what is done, with the part that is left dim so that the bar still shows how
+# far the stage has come.
 #
 # A bar that pulses, because the stage's count is not known, blends two colors, and Rich blends magenta and black
 # where it is given none, so the pulse is given two grays.
-_STOCK_BAR: Final = MappingProxyType(
-    mapping={},
-)
-
 _BARE_BAR: Final = MappingProxyType(
     mapping={
         "style": "dim",
@@ -502,7 +497,7 @@ def _description(
     )
 
 
-def _bar(
+def _bare_bar(
     task: Task,
     now: datetime,
     /,
@@ -510,23 +505,9 @@ def _bar(
     """
     The bar of the stage's count, or nothing while the line says what words
     wait for, so that the words have the room.
-    """
 
-    return _stage_bar(
-        task,
-        _STOCK_BAR,
-        _STOCK_BAR,
-    )
-
-
-def _bare_bar(
-    task: Task,
-    now: datetime,
-    /,
-) -> RenderableType:
-    """
-    The same bar drawn without hue: what is done in the terminal's own color,
-    and what is left dim.
+    It is drawn without hue: what is done in the terminal's own color, and
+    what is left dim.
     """
 
     return _stage_bar(
@@ -1014,8 +995,9 @@ class TerminalProgress:
     Satisfies `AnalysisProgress` and `RemoteAnalysisProgress` structurally,
     and shows nothing unless its console is an interactive terminal.
 
-    Its spinner, bar, and elapsed time keep Rich's own hues, unless `hue` is
-    false, as under a view that gives each hue a meaning of its own.
+    Its spinner, description, counts, bar, and elapsed time are drawn without
+    hue, in the terminal's own color with the part of the bar that is left
+    dim, so that a hue is left to say a state.
 
     Its spinner is one ASCII character a cell wide where the console is ASCII
     only, so that what a stream writes is what Rich counted.
@@ -1027,7 +1009,6 @@ class TerminalProgress:
         console: Console,
         refresh_per_second: float = 10,
         clock: Callable[[], datetime] = local_now,
-        hue: bool = True,
     ) -> None:
         # NOTE:
         # No percentage, and a time left only for the dictionary stage: the steps of other phases can differ a
@@ -1037,7 +1018,7 @@ class TerminalProgress:
         self._progress: Final = _Line(
             SpinnerColumn(
                 spinner_name="line" if console.options.ascii_only else "dots",
-                style="progress.spinner" if hue else "none",
+                style="none",
                 table_column=_unwrapped(),
             ),
             ClockColumn(
@@ -1047,7 +1028,7 @@ class TerminalProgress:
             ),
             ClockColumn(
                 clock=clock,
-                draw=_bar if hue else _bare_bar,
+                draw=_bare_bar,
                 table_column=_unwrapped(),
             ),
             ClockColumn(
@@ -1055,16 +1036,10 @@ class TerminalProgress:
                 draw=_count_and_time,
                 table_column=_unwrapped(),
             ),
-            (
-                TimeElapsedColumn(
-                    table_column=_unwrapped(),
-                )
-                if hue
-                else ClockColumn(
-                    clock=clock,
-                    draw=_bare_elapsed,
-                    table_column=_unwrapped(),
-                )
+            ClockColumn(
+                clock=clock,
+                draw=_bare_elapsed,
+                table_column=_unwrapped(),
             ),
             console=console,
             refresh_per_second=refresh_per_second,

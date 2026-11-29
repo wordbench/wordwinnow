@@ -21,6 +21,7 @@ from functools import (
 )
 from io import (
     BytesIO,
+    StringIO,
     TextIOWrapper,
 )
 from json import (
@@ -30,6 +31,7 @@ from pathlib import (
     Path,
 )
 from re import (
+    escape,
     search,
 )
 from types import (
@@ -2004,6 +2006,278 @@ class TestTheTiers:
             assert column not in text
 
         assert "┃" not in text
+
+
+# TEST:
+# Each tier's name on a card, the word that stands for it in `_ITEMS`, and whether the word is struck through.
+_TIER_WORDS: Final = (
+    (
+        "focus",
+        "mask",
+        False,
+    ),
+    (
+        "stretch",
+        "treachery",
+        False,
+    ),
+    (
+        "review",
+        "window",
+        False,
+    ),
+    (
+        "known",
+        "photograph",
+        True,
+    ),
+)
+
+
+def _drawn(
+    *,
+    cards: bool,
+    no_color: bool,
+) -> str:
+    """
+    What a terminal of sixteen colors receives for a report holding one item
+    of each tier, as a table or as cards.
+    """
+
+    stream = StringIO()
+
+    console = Console(
+        color_system="standard",
+        force_terminal=True,
+        file=stream,
+        width=200,
+        no_color=no_color,
+    )
+
+    analysis = _completed()
+
+    if cards:
+        render_cards(
+            items=analysis.items,
+            console=console,
+        )
+
+        return stream.getvalue()
+
+    render_items(
+        analysis=analysis,
+        items=analysis.items,
+        console=console,
+    )
+
+    return stream.getvalue()
+
+
+def _opened(
+    drawn: str,
+    text: str,
+    /,
+) -> frozenset[str]:
+    """
+    The parameters of the escape sequence that opens `text` where it is drawn,
+    which must be right before it and be closed right after it.
+    """
+
+    escaped = escape(
+        pattern=text,
+    )
+
+    match = search(
+        pattern=rf"\x1b\[([0-9;]*)m{escaped}\x1b\[0m",
+        string=drawn,
+    )
+
+    assert match is not None, text
+
+    return frozenset(
+        match[1].split(
+            sep=";",
+        ),
+    )
+
+
+def _opened_after(
+    drawn: str,
+    word: str,
+    /,
+) -> frozenset[str]:
+    """
+    The parameters of the escape sequence that opens the part of speech drawn
+    after `word` in the table, `noun` for every word of `_ITEMS`.
+    """
+
+    escaped = escape(
+        pattern=word,
+    )
+
+    match = search(
+        pattern=rf"{escaped}\x1b\[0m +\x1b\[([0-9;]*)mnoun\x1b\[0m",
+        string=drawn,
+    )
+
+    assert match is not None, word
+
+    return frozenset(
+        match[1].split(
+            sep=";",
+        ),
+    )
+
+
+@final
+class TestEveryTierIsReadTheSameWay:
+    @mark.parametrize(
+        argnames="cards",
+        argvalues=(
+            False,
+            True,
+        ),
+    )
+    def test_the_report_in_color_is_the_report_under_no_color(
+        self,
+        *,
+        cards: bool,
+    ) -> None:
+        assert _drawn(
+            cards=cards,
+            no_color=False,
+        ) == _drawn(
+            cards=cards,
+            no_color=True,
+        )
+
+    @mark.parametrize(
+        argnames=(
+            "tier",
+            "word",
+            "struck",
+        ),
+        argvalues=_TIER_WORDS,
+    )
+    def test_a_word_in_the_table_is_bold_in_every_tier_and_struck_through_when_known(
+        self,
+        *,
+        tier: str,
+        word: str,
+        struck: bool,
+    ) -> None:
+        opened = _opened(
+            _drawn(
+                cards=False,
+                no_color=False,
+            ),
+            word,
+        )
+
+        assert "1" in opened, (
+            tier,
+            opened,
+        )
+
+        assert "2" not in opened, (
+            tier,
+            opened,
+        )
+
+        assert ("9" in opened) is struck, (
+            tier,
+            opened,
+        )
+
+    @mark.parametrize(
+        argnames=(
+            "tier",
+            "word",
+            "struck",
+        ),
+        argvalues=_TIER_WORDS,
+    )
+    def test_a_card_names_its_tier_dim_beside_its_word_bold_and_struck_through_when_known(
+        self,
+        *,
+        tier: str,
+        word: str,
+        struck: bool,
+    ) -> None:
+        drawn = _drawn(
+            cards=True,
+            no_color=False,
+        )
+
+        named = _opened(
+            drawn,
+            tier,
+        )
+
+        assert "2" in named, named
+
+        assert "1" not in named, named
+
+        opened = _opened(
+            drawn,
+            word,
+        )
+
+        assert "1" in opened, opened
+
+        assert "2" not in opened, opened
+
+        assert ("9" in opened) is struck, opened
+
+    @mark.parametrize(
+        argnames=(
+            "tier",
+            "word",
+            "struck",
+        ),
+        argvalues=_TIER_WORDS,
+    )
+    def test_the_part_of_speech_beside_a_word_in_the_table_is_dim_in_every_tier(
+        self,
+        *,
+        tier: str,
+        word: str,
+        struck: bool,
+    ) -> None:
+        opened = _opened_after(
+            _drawn(
+                cards=False,
+                no_color=False,
+            ),
+            word,
+        )
+
+        assert opened == frozenset(
+            ("2",),
+        ), (
+            tier,
+            opened,
+        )
+
+    @mark.parametrize(
+        argnames=(
+            "tier",
+            "word",
+            "struck",
+        ),
+        argvalues=_TIER_WORDS,
+    )
+    def test_the_facts_after_a_card_s_word_stay_plain(
+        self,
+        *,
+        tier: str,
+        word: str,
+        struck: bool,
+    ) -> None:
+        assert f"{word}\x1b[0m  noun  " in _drawn(
+            cards=True,
+            no_color=False,
+        ), tier
 
 
 @final

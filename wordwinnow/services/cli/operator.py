@@ -119,12 +119,8 @@ class OperatorProgress:
         clock: MonotonicClock = monotonic,
         wall_clock: Callable[[], datetime] = local_now,
     ) -> None:
-        # NOTE:
-        # The line is drawn without hue under this view, because over a panel in which green, yellow, red, and magenta
-        # each mean one thing, the line's stock pink, yellow, and green would say something false.
         self._line: Final = TerminalProgress(
             console=console,
-            hue=False,
         )
 
         self._console: Final = console

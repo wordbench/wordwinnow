@@ -75,17 +75,25 @@ from wordwinnow.services.intake.schemas import (
 DEFAULT_ROW_LIMIT: Final = 40
 
 # NOTE:
-# The tier's name heads each group of rows in the table and is printed beside every word on a card, so the style only
-# repeats it: the words to study now stand out, the ones within reach are marked, and the ones below the learner's
-# level or already known recede.
-_TIER_STYLES: Final = MappingProxyType(
+# Every part of a row keeps one look in every tier, so that a learner reads every tier the same way: the word bold,
+# and struck through as well when the learner said they know it.
+#
+# The tier is named by the heading over its rows in the table and by its name on a card, so no part of a row is told
+# apart by its tier.
+#
+# No part is told apart by hue either, which leaves hue to say a state.
+_WORD_STYLES: Final = MappingProxyType(
     mapping={
-        StudyTier.FOCUS: "bold green",
-        StudyTier.STRETCH: "yellow",
-        StudyTier.REVIEW: "dim",
-        StudyTier.KNOWN: "dim strike",
+        StudyTier.FOCUS: "bold",
+        StudyTier.STRETCH: "bold",
+        StudyTier.REVIEW: "bold",
+        StudyTier.KNOWN: "bold strike",
     },
 )
+
+# NOTE:
+# A card's tier name is dim beside the bold word, in every tier, since the word is what the learner reads first.
+_CARD_TIER_STYLE: Final = "dim"
 
 # NOTE:
 # What a heading says of a tier is what the tier means for this learner, so it names the learner's level and target.
@@ -1063,7 +1071,7 @@ def render_items(
         if not rows:
             continue
 
-        style = _TIER_STYLES[tier]
+        style = _WORD_STYLES[tier]
 
         console.print()
 
@@ -1117,6 +1125,9 @@ def render_items(
             overflow="fold",
         )
 
+        # NOTE:
+        # The part of speech is the cell beside the word and has the word's shape, so it is dim to leave the word to
+        # the eye.
         for study_item in rows:
             table.add_row(
                 _plain(
@@ -1127,6 +1138,7 @@ def render_items(
                     text=str(
                         object=study_item.item.part_of_speech,
                     ),
+                    style="dim",
                 ),
                 Text(
                     text=f"{study_item.level.level}{_LEVEL_MARKS[study_item.level.source]}",
@@ -1253,8 +1265,6 @@ def render_cards(
     for study_item in items:
         console.print()
 
-        style = _TIER_STYLES[study_item.tier]
-
         source = study_item.level.source.replace(
             "_",
             " ",
@@ -1266,12 +1276,12 @@ def render_cards(
                     str(
                         object=study_item.tier,
                     ),
-                    style,
+                    _CARD_TIER_STYLE,
                 ),
                 "  ",
                 _plain(
                     study_item.item.lemma,
-                    style="bold",
+                    style=_WORD_STYLES[study_item.tier],
                 ),
                 f"  {study_item.item.part_of_speech}  {study_item.level.level} ({source})  "
                 f"x{study_item.item.occurrence_count}",

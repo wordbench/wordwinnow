@@ -72,6 +72,9 @@ from pytest import (
 from rich.console import (
     Console,
 )
+from rich.style import (
+    Style,
+)
 from rich.text import (
     Text,
 )
@@ -6583,4 +6586,63 @@ class TestATerminalThatIsNotUtf8:
                 "iso-8859-1",
             )
             for byte in shown[name].stdout_bytes
+        )
+
+
+# TEST:
+# A string holding a number, a path, and a URL: what Rich's highlighter colors.
+_HIGHLIGHTED: Final = "wrote 12 rows to /tmp/results.csv from https://example.com/a"
+
+
+@final
+class TestTheConsolesAddNoHueOfTheirOwn:
+    @mark.parametrize(
+        argnames="name",
+        argvalues=(
+            "_console",
+            "_errors",
+        ),
+    )
+    def test_the_highlighter_is_off_where_the_product_prints(
+        self,
+        *,
+        name: str,
+    ) -> None:
+        console: Console = getattr(
+            main,
+            name,
+        )
+
+        assert not console.render_str(
+            text=_HIGHLIGHTED,
+        ).spans
+
+    def test_the_same_string_has_spans_on_a_console_made_with_richs_defaults(
+        self,
+    ) -> None:
+        assert (
+            Console()
+            .render_str(
+                text=_HIGHLIGHTED,
+            )
+            .spans
+        )
+
+    def test_the_marker_of_a_frame_taller_than_the_terminal_is_dim(
+        self,
+    ) -> None:
+        assert main._errors.get_style(
+            name="live.ellipsis",
+        ) == Style(
+            dim=True,
+        )
+
+    def test_it_is_bold_red_on_a_console_made_with_richs_defaults(
+        self,
+    ) -> None:
+        assert Console().get_style(
+            name="live.ellipsis",
+        ) == Style(
+            color="red",
+            bold=True,
         )

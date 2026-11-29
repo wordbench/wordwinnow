@@ -33,14 +33,8 @@ from pytest import (
     MonkeyPatch,
     mark,
 )
-from rich.color import (
-    ColorSystem,
-)
 from rich.console import (
     Console,
-)
-from rich.progress_bar import (
-    ProgressBar,
 )
 
 from tests.fakes.ports import (
@@ -1163,15 +1157,12 @@ _CHROMATIC: Final = frozenset(
 
 def _line(
     *,
-    hue: bool | None,
     steps: int | None,
     done: int,
 ) -> str:
     """
     What a terminal receives for the line after `done` of `steps` steps, in
-    true color so that each of Rich's own styles has a sequence of its own.
-
-    With no `hue` the line is built as it is built today, without the keyword.
+    true color so that each style has a sequence of its own.
     """
 
     stream = StringIO()
@@ -1184,15 +1175,8 @@ def _line(
         highlight=False,
     )
 
-    progress = (
-        TerminalProgress(
-            console=console,
-        )
-        if hue is None
-        else TerminalProgress(
-            console=console,
-            hue=hue,
-        )
+    progress = TerminalProgress(
+        console=console,
     )
 
     progress.begin(
@@ -1336,70 +1320,6 @@ def _hues(
     )
 
 
-def _sequence(
-    style: str,
-    /,
-) -> str:
-    """
-    The escape sequence that starts Rich's own `style` in true color.
-    """
-
-    rendered = (
-        Console(
-            color_system="truecolor",
-            force_terminal=True,
-        )
-        .get_style(
-            name=style,
-        )
-        .render(
-            text="x",
-            color_system=ColorSystem.TRUECOLOR,
-        )
-    )
-
-    return rendered[
-        : rendered.index(
-            "x",
-        )
-    ]
-
-
-def _pulse_colors() -> set[str]:
-    """
-    Every color Rich's own pulse takes in the course of one sweep.
-    """
-
-    colors: set[str] = set()
-
-    for step in range(
-        80,
-    ):
-        stream = StringIO()
-
-        Console(
-            color_system="truecolor",
-            force_terminal=True,
-            file=stream,
-            width=80,
-        ).print(
-            ProgressBar(
-                total=None,
-                width=24,
-                pulse=True,
-                animation_time=step * 0.05,
-            ),
-        )
-
-        colors.update(
-            _colors(
-                stream.getvalue(),
-            ),
-        )
-
-    return colors
-
-
 @final
 class TestTheLineWithoutHue:
     @mark.parametrize(
@@ -1422,7 +1342,7 @@ class TestTheLineWithoutHue:
             ),
         ),
     )
-    def test_drawn_without_hue_the_spinner_the_bar_and_the_elapsed_time_carry_none(
+    def test_constructed_as_every_command_builds_it_the_line_draws_no_hue_counting_finished_or_pulsing(
         self,
         *,
         steps: int | None,
@@ -1430,84 +1350,17 @@ class TestTheLineWithoutHue:
     ) -> None:
         assert not _hues(
             _line(
-                hue=False,
                 steps=steps,
                 done=done,
             ),
         )
 
-    def test_drawn_without_hue_the_bar_still_shows_what_is_done_and_what_is_left(
+    def test_the_bar_still_shows_what_is_done_and_what_is_left(
         self,
     ) -> None:
         assert "\x1b[2m" in _line(
-            hue=False,
             steps=10,
             done=3,
-        )
-
-    def test_constructed_as_today_the_line_draws_them_in_richs_own_styles(
-        self,
-    ) -> None:
-        counting = _line(
-            hue=None,
-            steps=10,
-            done=3,
-        )
-
-        finished = _line(
-            hue=None,
-            steps=10,
-            done=10,
-        )
-
-        for (
-            drawn,
-            style,
-        ) in (
-            (
-                counting,
-                "progress.spinner",
-            ),
-            (
-                counting,
-                "bar.complete",
-            ),
-            (
-                counting,
-                "progress.elapsed",
-            ),
-            (
-                finished,
-                "bar.finished",
-            ),
-        ):
-            assert (
-                _sequence(
-                    style,
-                )
-                in drawn
-            ), style
-
-        pulsing = _colors(
-            _line(
-                hue=None,
-                steps=None,
-                done=0,
-            ),
-        )
-
-        assert (
-            frozenset(
-                pulsing,
-            )
-            & _pulse_colors()
-        )
-
-        assert any(
-            _is_hue(
-                color,
-            )
-            for color in pulsing
         )
 
 
@@ -1534,8 +1387,6 @@ def _first_cells(
     encoding: str,
     errors: str,
     /,
-    *,
-    hue: bool,
 ) -> tuple[tuple[str, ...], bytes]:
     """
     The first cell of each line a progress line writes on a terminal whose
@@ -1556,7 +1407,6 @@ def _first_cells(
             file=stream,
             width=160,
         ),
-        hue=hue,
     ) as progress:
         progress.begin(
             description="looking the words up in the dictionary",
@@ -1604,13 +1454,6 @@ def _first_cells(
 @final
 class TestTheLineOnATerminalThatIsNotUtf8:
     @mark.parametrize(
-        argnames="hue",
-        argvalues=(
-            True,
-            False,
-        ),
-    )
-    @mark.parametrize(
         argnames="encoding",
         argvalues=(
             "ascii",
@@ -1621,7 +1464,6 @@ class TestTheLineOnATerminalThatIsNotUtf8:
         self,
         *,
         encoding: str,
-        hue: bool,
     ) -> None:
         (
             cells,
@@ -1629,7 +1471,6 @@ class TestTheLineOnATerminalThatIsNotUtf8:
         ) = _first_cells(
             encoding,
             "backslashreplace",
-            hue=hue,
         )
 
         assert (
@@ -1649,17 +1490,8 @@ class TestTheLineOnATerminalThatIsNotUtf8:
 
         assert b"\\x" not in written
 
-    @mark.parametrize(
-        argnames="hue",
-        argvalues=(
-            True,
-            False,
-        ),
-    )
     def test_it_draws_the_braille_frames_where_the_console_writes_utf_8_as_it_always_has(
         self,
-        *,
-        hue: bool,
     ) -> None:
         (
             cells,
@@ -1667,7 +1499,6 @@ class TestTheLineOnATerminalThatIsNotUtf8:
         ) = _first_cells(
             "utf-8",
             "strict",
-            hue=hue,
         )
 
         assert (
@@ -1748,7 +1579,6 @@ def _stage_line(
     *,
     form: int,
     width: int,
-    hue: bool = True,
     bar: bool = True,
 ) -> list[str]:
     """
@@ -1768,7 +1598,6 @@ def _stage_line(
     progress = TerminalProgress(
         console=console,
         clock=lambda: _NOW,
-        hue=hue,
     )
 
     progress.stage_started(
@@ -2011,13 +1840,6 @@ class TestTheLineKeepsItsPartsWhole:
         )
 
     @mark.parametrize(
-        argnames="hue",
-        argvalues=(
-            True,
-            False,
-        ),
-    )
-    @mark.parametrize(
         argnames="form",
         argvalues=_FORMS,
     )
@@ -2025,12 +1847,10 @@ class TestTheLineKeepsItsPartsWhole:
         self,
         *,
         form: int,
-        hue: bool,
     ) -> None:
         (row,) = _stage_line(
             form=form,
             width=120,
-            hue=hue,
         )
 
         assert (
