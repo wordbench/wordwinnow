@@ -244,18 +244,20 @@ one digit here.
 **Senses are listed, never matched to the text.**
 
 The report shows one meaning per word, the dictionary's first definition or
-WordNet's most used sense, and the cards `--detail` prints list the others, up
-to three of each, after the word's sentence from the text, leaving the choice
-to the reader, so the sense a text means can be missing.
+WordNet's most used sense, and the cards `--detail` prints list the meanings the
+analysis kept, up to three from each source, under each source's name and
+after the word's sentence from the text, leaving the choice to the reader, so
+the sense a text means can be missing.
 
 In the story Watson tosses a smoke-rocket into the room at Holmes's signal,
 and the closest WordNet sense, a signal rocket, comes fourth, after a vehicle,
 an engine, and a salad plant, so none of the three the report lists fits.
 
-A sense that names one particular person, place, or work, such as the
-physicist Lev Landau, is never shown first while the word has a sense that
-names a kind of thing, so *landau* is glossed as the carriage the story means,
-and the physicist waits among the other meanings.
+Of the WordNet senses an analysis kept, the first that names a kind of thing
+is shown first and the rest keep WordNet's order, so a sense that names one
+particular person, place, or work is shown first only when no kept sense names
+a kind of thing: *landau*'s carriage sense comes before the sense that names the
+physicist Lev Landau, which WordNet lists first.
 
 **The tagger makes mistakes, and they travel.**
 

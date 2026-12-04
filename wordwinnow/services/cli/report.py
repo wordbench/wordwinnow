@@ -50,6 +50,7 @@ from wordwinnow.domain.cefr import (
 from wordwinnow.domain.dictionary import (
     LookupOutcome,
     Provenance,
+    SelectedDefinition,
 )
 from wordwinnow.domain.document import (
     Document,
@@ -62,6 +63,7 @@ from wordwinnow.domain.senses import (
     LexicalSense,
 )
 from wordwinnow.domain.study import (
+    DictionaryInformation,
     GlossSource,
     StudyItem,
     StudyTier,
@@ -122,6 +124,25 @@ _GLOSS_SOURCE_NAMES: Final = MappingProxyType(
         GlossSource.DICTIONARY: "dictionary",
         GlossSource.LEXICAL_NETWORK: "WordNet",
     },
+)
+
+# NOTE:
+# Where a card's values begin: the label column is 14 cells wide, its first two the card's indent, and a gap of two
+# cells follows it.
+_CARD_VALUES_AT: Final = 16
+
+# NOTE:
+# The width of the column a card's meanings are numbered in, which a meaning's text and its example start after.
+_CARD_NUMBERS_WIDTH: Final = 3
+
+# NOTE:
+# Said once under the last card, since a card sets no meaning above another and asks for no choice.
+#
+# "Three" is `DEFINITIONS_PER_ITEM` and `SENSES_PER_ITEM`, which a test holds beside this text.
+_CARDS_NOTE: Final = (
+    "Each card lists some meanings of its word: those this analysis kept, up to three from each source. Its sentence "
+    "is the first in the text that uses the word. Which meaning the text uses there is not marked; that is yours to "
+    "judge."
 )
 
 # NOTE:
@@ -386,8 +407,26 @@ def meaning_of(
     # WordNet is asked about the word as the analysis tagged it, so the line names that part of speech: a word the
     # tagger misread can have a meaning as another, which `not in WordNet` would deny.
     if dictionary is None:
-        return f"no {study_item.item.part_of_speech} meaning in WordNet"
+        return _no_sense_of(
+            study_item,
+        )
 
+    return _no_definition_of(
+        dictionary,
+    )
+
+
+def _no_sense_of(
+    study_item: StudyItem,
+    /,
+) -> str:
+    return f"no {study_item.item.part_of_speech} meaning in WordNet"
+
+
+def _no_definition_of(
+    dictionary: DictionaryInformation,
+    /,
+) -> str:
     if dictionary.outcome is LookupOutcome.UNAVAILABLE:
         reason = (dictionary.failure_reason or "").replace(
             "_",
@@ -422,42 +461,29 @@ def _meaning_text(
 
 
 def _related_of(
-    sense: LexicalSense | None,
+    sense: LexicalSense,
     /,
-    *,
-    broader: bool = True,
-    ascii_only: bool = False,
 ) -> str:
     """
-    The relations of one sense, as one line: synonyms, broader concepts when
-    `broader` asks for them, and opposites, which an ASCII-only console marks
-    with `!=` where another console has `≠`.
-    """
+    The relations of one sense, as one line in words: its first three synonyms
+    after `same as` and its first two opposites after `opposite of`.
 
-    if sense is None:
-        return ""
+    Broader concepts are not on a card.
+    """
 
     parts: list[str] = []
 
     if sense.synonyms:
         parts.append(
-            "= "
+            "same as "
             + ", ".join(
                 sense.synonyms[:3],
             ),
         )
 
-    if broader and sense.hypernyms:
-        parts.append(
-            "< "
-            + ", ".join(
-                sense.hypernyms[:2],
-            ),
-        )
-
     if sense.antonyms:
         parts.append(
-            ("!= " if ascii_only else "≠ ")
+            "opposite of "
             + ", ".join(
                 sense.antonyms[:2],
             ),
@@ -468,43 +494,53 @@ def _related_of(
     )
 
 
-def _other_meanings(
+def _has_other_meanings(
     study_item: StudyItem,
     /,
-    *,
-    ascii_only: bool = False,
-) -> tuple[str, ...]:
+) -> bool:
     """
-    The meanings a card lists after the one shown, one line each with its
-    source: the dictionary's further definitions, then WordNet's other senses,
-    most used first, each with its own synonyms and opposites, and a sense
-    that names a particular person, place, or work marked as a name.
+    Whether this word makes a table's note say that `--detail` lists other
+    meanings: the dictionary kept more than one definition, or the word has a
+    sense besides its leading one.
     """
 
     dictionary = study_item.dictionary
 
-    definitions = dictionary.definitions if dictionary is not None else ()
-
-    lines = [
-        f"{definition.text}{'' if definition.part_of_speech_matched else ' (other part of speech)'} (dictionary)"
-        for definition in definitions[1:]
-    ]
-
-    for sense in study_item.other_senses:
-        source = "WordNet; a name" if sense.is_instance else "WordNet"
-
-        related = _related_of(
-            sense,
-            broader=False,
-            ascii_only=ascii_only,
+    return (
+        dictionary is not None
+        and len(
+            dictionary.definitions,
         )
+        > 1
+    ) or bool(
+        study_item.other_senses,
+    )
 
-        lines.append(
-            f"{sense.gloss} ({source}){f'  {related}' if related else ''}",
-        )
 
-    return tuple(
-        lines,
+def _senses_in_card_order(
+    study_item: StudyItem,
+    /,
+) -> tuple[LexicalSense, ...]:
+    """
+    The senses a card lists, in their stored order except that the leading
+    sense, the first that names a kind of thing, stands first.
+    """
+
+    leading = study_item.leading_sense
+
+    if leading is None:
+        return ()
+
+    senses = study_item.senses
+
+    position = senses.index(
+        leading,
+    )
+
+    return (
+        leading,
+        *senses[:position],
+        *senses[position + 1 :],
     )
 
 
@@ -1013,7 +1049,7 @@ def _meaning_note_of(
     """
 
     with_others = any(
-        _other_meanings(
+        _has_other_meanings(
             study_item,
         )
         for study_item in items
@@ -1247,20 +1283,312 @@ def _indented(
     )
 
 
+def _card_table() -> Table:
+    # NOTE:
+    # Two columns, the label and what stands beside it, with no border and no edge; the label column is as wide as the
+    # values' start, so a value that wraps wraps under itself and never under its label.
+    table = Table(
+        box=None,
+        padding=(
+            0,
+            0,
+        ),
+        pad_edge=False,
+        show_header=False,
+        show_edge=False,
+    )
+
+    table.add_column(
+        width=_CARD_VALUES_AT,
+        no_wrap=True,
+    )
+
+    table.add_column(
+        overflow="fold",
+    )
+
+    return table
+
+
+def _numbered_table() -> Table:
+    table = Table(
+        box=None,
+        padding=(
+            0,
+            0,
+        ),
+        pad_edge=False,
+        show_header=False,
+        show_edge=False,
+    )
+
+    table.add_column(
+        width=_CARD_NUMBERS_WIDTH,
+        no_wrap=True,
+    )
+
+    table.add_column(
+        overflow="fold",
+    )
+
+    return table
+
+
+def _added_example(
+    table: Table,
+    example: str | None,
+    /,
+) -> None:
+    if not example:
+        return
+
+    table.add_row(
+        Text(),
+        _plain(
+            example,
+            style="italic",
+        ),
+    )
+
+
+def _definitions_of(
+    definitions: Sequence[SelectedDefinition],
+    /,
+) -> Table:
+    table = _numbered_table()
+
+    for (
+        number,
+        definition,
+    ) in enumerate(
+        iterable=definitions,
+        start=1,
+    ):
+        marker = "" if definition.part_of_speech_matched else " (other part of speech)"
+
+        table.add_row(
+            Text(
+                text=str(
+                    object=number,
+                ),
+                style="dim",
+            ),
+            Text.assemble(
+                _plain(
+                    definition.text,
+                ),
+                (
+                    marker,
+                    "dim",
+                ),
+            ),
+        )
+
+        _added_example(
+            table,
+            definition.example,
+        )
+
+    return table
+
+
+def _senses_of(
+    study_item: StudyItem,
+    first: int,
+    /,
+) -> Table:
+    table = _numbered_table()
+
+    for (
+        number,
+        sense,
+    ) in enumerate(
+        iterable=_senses_in_card_order(
+            study_item,
+        ),
+        start=first,
+    ):
+        related = _related_of(
+            sense,
+        )
+
+        table.add_row(
+            Text(
+                text=str(
+                    object=number,
+                ),
+                style="dim",
+            ),
+            Text.assemble(
+                _plain(
+                    sense.gloss,
+                ),
+                (
+                    " (a name)" if sense.is_instance else "",
+                    "dim",
+                ),
+                _plain(
+                    f"  {related}" if related else "",
+                    style="dim",
+                ),
+            ),
+        )
+
+        _added_example(
+            table,
+            sense.example,
+        )
+
+    return table
+
+
+def _numbers_of(
+    numbers: Sequence[int],
+    /,
+) -> str:
+    """
+    Numbers as English lists them: `1`, `1 and 2`, `1, 2, and 3`.
+    """
+
+    words = tuple(
+        str(
+            object=number,
+        )
+        for number in numbers
+    )
+
+    match words:
+        case [only]:
+            return only
+
+        case [first, second]:
+            return f"{first} and {second}"
+
+        case _:
+            listed = ", ".join(
+                words[:-1],
+            )
+
+            return f"{listed}, and {words[-1]}"
+
+
+def _source_lines_of(
+    definitions: Sequence[SelectedDefinition],
+    /,
+) -> tuple[str, ...]:
+    """
+    One line for each provenance the definitions carry, in order of first
+    appearance, each saying which definitions it covers when there is more
+    than one line.
+
+    A provenance that cites several pages is written as an entry's: an
+    analysis keeps the provenance a definition carries and not which entry it
+    came from, so a line for one definition says `an entry citing` and a line
+    for several says `each from an entry citing`.
+    """
+
+    covered: dict[Provenance | None, list[int]] = {}
+
+    for (
+        number,
+        definition,
+    ) in enumerate(
+        iterable=definitions,
+        start=1,
+    ):
+        covered.setdefault(
+            definition.provenance,
+            [],
+        ).append(
+            number,
+        )
+
+    lines: list[str] = []
+
+    for (
+        provenance,
+        numbers,
+    ) in covered.items():
+        if provenance is None:
+            said = "no page or license recorded"
+
+        else:
+            said = provenance_of(
+                provenance=provenance,
+            )
+
+            if (
+                len(
+                    provenance.source_urls,
+                )
+                > 1
+            ):
+                opening = (
+                    "each from an entry citing "
+                    if len(
+                        numbers,
+                    )
+                    > 1
+                    else "from an entry citing "
+                )
+
+                said = opening + said.removeprefix(
+                    "from ",
+                )
+
+        if (
+            len(
+                covered,
+            )
+            == 1
+        ):
+            lines.append(
+                said,
+            )
+
+            continue
+
+        word = (
+            "definition"
+            if len(
+                numbers,
+            )
+            == 1
+            else "definitions"
+        )
+
+        lines.append(
+            f"{word} {
+                _numbers_of(
+                    numbers,
+                )
+            }: {said}",
+        )
+
+    return tuple(
+        lines,
+    )
+
+
 def render_cards(
     *,
     items: Sequence[StudyItem],
     console: Console,
 ) -> None:
     """
-    Print one card per study item, with everything the analysis learned: the
-    pronunciation when the dictionary had it, the meaning shown with an
-    example and its relations, the sentence from the text, and then, set back,
-    the other meanings the word can have.
+    Print one card per study item: the word's first line, its pronunciation
+    when the dictionary had it, the sentence from the text, the meanings the
+    analysis kept under their sources, the dictionary's and then WordNet's,
+    numbered on one run, and the provenance each definition carries, with a
+    note after the last card that says what a card lists and what it leaves to
+    the learner.
 
-    Every line after a card's first is indented under it, and the other
-    meanings under those.
+    No meaning is set above another, and a source with no meaning says why in
+    place of one.
     """
+
+    if not items:
+        return
 
     for study_item in items:
         console.print()
@@ -1300,79 +1628,6 @@ def render_cards(
                 ),
             )
 
-        console.print(
-            _indented(
-                _meaning_text(
-                    study_item,
-                ),
-                2,
-            ),
-        )
-
-        gloss = study_item.gloss
-
-        leading = study_item.leading_sense
-
-        if dictionary is not None and dictionary.definitions and dictionary.definitions[0].example:
-            console.print(
-                _indented(
-                    _plain(
-                        dictionary.definitions[0].example,
-                        style="italic",
-                    ),
-                    2,
-                ),
-            )
-
-        # NOTE:
-        # WordNet gives the meaning only when the dictionary gave none, so its example stands in the same place.
-        elif (
-            gloss is not None
-            and gloss.source is GlossSource.LEXICAL_NETWORK
-            and leading is not None
-            and leading.example
-        ):
-            console.print(
-                _indented(
-                    _plain(
-                        leading.example,
-                        style="italic",
-                    ),
-                    2,
-                ),
-            )
-
-        if gloss is not None and gloss.provenance is not None:
-            # NOTE:
-            # The one line of a card that holds a link, left for the terminal to wrap so that the link stays whole to
-            # follow or copy.
-            console.print(
-                _plain(
-                    f"  {
-                        provenance_of(
-                            provenance=gloss.provenance,
-                        )
-                    }",
-                    style="dim",
-                ),
-                soft_wrap=True,
-            )
-
-        related = _related_of(
-            leading,
-            ascii_only=console.options.ascii_only,
-        )
-
-        if related:
-            console.print(
-                _indented(
-                    _plain(
-                        related,
-                    ),
-                    2,
-                ),
-            )
-
         # NOTE:
         # A line break, a tab, or a page break inside a sentence is the layout of the text it came from, which a PDF's
         # extracted text has at the end of every line, so the sentence is shown with its whitespace collapsed, as the
@@ -1381,42 +1636,88 @@ def render_cards(
             study_item.item.example_sentence.split(),
         )
 
-        console.print(
-            _indented(
-                _plain(
-                    f"in the text: {sentence}",
-                    style="dim",
-                ),
-                2,
+        definitions = dictionary.definitions if dictionary is not None else ()
+
+        body = _card_table()
+
+        body.add_row(
+            Text(
+                text="  in the text",
+                style="dim",
+            ),
+            _plain(
+                sentence,
+                style="italic",
             ),
         )
 
-        others = _other_meanings(
-            study_item,
-            ascii_only=console.options.ascii_only,
+        body.add_row(
+            Text(
+                text="  dictionary",
+                style="dim",
+            ),
+            _definitions_of(
+                definitions,
+            )
+            if definitions
+            else _plain(
+                "not asked about this word"
+                if dictionary is None
+                else _no_definition_of(
+                    dictionary,
+                ),
+                style="dim italic",
+            ),
         )
 
-        if others:
-            console.print(
-                _indented(
-                    Text(
-                        text="other meanings, which the text may use instead:",
-                        style="dim",
-                    ),
-                    2,
+        body.add_row(
+            Text(
+                text="  WordNet",
+                style="dim",
+            ),
+            _senses_of(
+                study_item,
+                len(
+                    definitions,
+                )
+                + 1,
+            )
+            if study_item.senses
+            else _plain(
+                _no_sense_of(
+                    study_item,
                 ),
+                style="dim italic",
+            ),
+        )
+
+        console.print(
+            body,
+        )
+
+        for line in _source_lines_of(
+            definitions,
+        ):
+            # NOTE:
+            # The lines of a card that hold a link, left for the terminal to wrap so that each link stays whole to
+            # follow or copy.
+            console.print(
+                _plain(
+                    f"  {line}",
+                    style="dim",
+                ),
+                soft_wrap=True,
             )
 
-            for line in others:
-                console.print(
-                    _indented(
-                        _plain(
-                            line,
-                            style="dim",
-                        ),
-                        4,
-                    ),
-                )
+    console.print()
+
+    console.print(
+        _CARDS_NOTE,
+        style="dim",
+        emoji=False,
+        markup=False,
+        highlight=False,
+    )
 
 
 def _left_out_of(

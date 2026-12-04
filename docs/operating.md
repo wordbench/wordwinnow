@@ -68,7 +68,7 @@ install it as above or extract the text another way.
 | `--no-dictionary` | Skip the provider, which is the right choice offline and the quickest way to see the tool work |
 | `--limit N` | With `--source`, how many of the source's items to combine; with `list`, how many analyses to list |
 | `--tier`, `--rows` | Which tiers to show, `focus`, `stretch`, `review`, or `known`, and how many words |
-| `--detail` | One card per word with pronunciation, examples, related words, and the other meanings the word can have |
+| `--detail` | One card per word with pronunciation, its sentence from the text, and the meanings the analysis kept, up to three from each source, each with its own examples and related words |
 | `--json`, `--csv FILE` | The whole analysis, or the shown words as CSV, for another program |
 | `--anki FILE`, `--quizlet FILE` | The words to study as flashcards, FOCUS then STRETCH unless `--tier` chooses others: a file for Anki to import, or one to paste into Quizlet; with `--detail`, each card also lists up to two other meanings from the same source, and the dictionary's example or WordNet's synonyms; a word with no meaning from the dictionary or WordNet is left out, and the line says how many |
 | `--remote` | With `analyze`, `show`, and `list`, use the distributed mode's intake service rather than this process |

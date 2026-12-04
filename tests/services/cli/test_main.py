@@ -41,8 +41,11 @@ from pathlib import (
     Path,
 )
 from re import (
+    MULTILINE,
     Match,
     escape,
+    findall,
+    finditer,
     match,
     search,
     sub,
@@ -643,7 +646,23 @@ class TestCli:
 
         assert cards.exit_code == 0, cards.output
 
-        assert "in the text:" in cards.output
+        assert (
+            search(
+                pattern=r"^  in the text   \S",
+                string=cards.output,
+                flags=MULTILINE,
+            )
+            is not None
+        ), cards.output
+
+        assert (
+            search(
+                pattern=r"^  (dictionary|WordNet) +\d  \S",
+                string=cards.output,
+                flags=MULTILINE,
+            )
+            is not None
+        ), cards.output
 
         exported = _runner.invoke(
             app=app,
@@ -667,6 +686,123 @@ class TestCli:
                 "tier,lemma,",
             )
         )
+
+    def test_a_row_s_card_is_one_option_away_with_the_same_words_in_the_same_order_and_its_own_sentence(
+        self,
+        *,
+        workspace: Path,
+    ) -> None:
+        (workspace / "a-scandal-in-bohemia.txt").write_text(
+            data=_TEXT,
+            encoding="utf-8",
+        )
+
+        analyzed = _runner.invoke(
+            app=app,
+            args=[
+                "analyze",
+                "a-scandal-in-bohemia.txt",
+                "--local",
+                "--no-dictionary",
+                "--level",
+                "A2",
+                "--target",
+                "C1",
+                "--json",
+            ],
+        )
+
+        assert analyzed.exit_code == 0, analyzed.output
+
+        payload = loads(
+            s=analyzed.stdout,
+        )
+
+        sentences = {
+            (
+                entry["lemma"],
+                entry["part_of_speech"],
+            ): entry["example_sentence"]
+            for entry in payload["items"]
+        }
+
+        rows = _runner.invoke(
+            app=app,
+            args=[
+                "show",
+                payload["analysis_id"],
+                "--local",
+                "--rows",
+                "5",
+            ],
+        )
+
+        cards = _runner.invoke(
+            app=app,
+            args=[
+                "show",
+                payload["analysis_id"],
+                "--local",
+                "--rows",
+                "5",
+                "--detail",
+            ],
+        )
+
+        assert rows.exit_code == 0, rows.output
+
+        assert cards.exit_code == 0, cards.output
+
+        in_rows = findall(
+            pattern=r"^ (\S+) +(noun|verb|adjective|adverb) +[A-C][12]",
+            string=rows.output,
+            flags=MULTILINE,
+        )
+
+        in_cards = findall(
+            pattern=r"^(?:focus|stretch|review|known)  (\S+)  (noun|verb|adjective|adverb)  [A-C][12] ",
+            string=cards.output,
+            flags=MULTILINE,
+        )
+
+        assert (
+            len(
+                in_rows,
+            )
+            == 5
+        )
+
+        assert in_cards == in_rows
+
+        starts = [
+            found.start()
+            for found in finditer(
+                pattern=r"^(?:focus|stretch|review|known)  \S+  (?:noun|verb|adjective|adverb)  ",
+                string=cards.output,
+                flags=MULTILINE,
+            )
+        ]
+
+        for (
+            word,
+            begin,
+            end,
+        ) in zip(
+            in_cards,
+            starts,
+            [
+                *starts[1:],
+                len(
+                    cards.output,
+                ),
+            ],
+            strict=True,
+        ):
+            assert _words(
+                sentences[word],
+            ) in _words(
+                cards.output[begin:end],
+            ), word
 
     def test_a_missing_file_and_a_bad_id_fail_with_one_line(
         self,

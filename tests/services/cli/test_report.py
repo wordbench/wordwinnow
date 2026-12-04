@@ -4,11 +4,14 @@ The report a learner reads.
 
 from collections.abc import (
     Callable,
+    Mapping,
+    Sequence,
 )
 from csv import (
     reader,
 )
 from dataclasses import (
+    dataclass,
     replace,
 )
 from datetime import (
@@ -17,12 +20,17 @@ from datetime import (
     timedelta,
 )
 from functools import (
+    cache,
     partial,
 )
 from io import (
     BytesIO,
     StringIO,
     TextIOWrapper,
+)
+from itertools import (
+    combinations,
+    product,
 )
 from json import (
     loads,
@@ -32,7 +40,9 @@ from pathlib import (
 )
 from re import (
     escape,
+    findall,
     search,
+    sub,
 )
 from types import (
     MappingProxyType,
@@ -56,6 +66,10 @@ from typer.testing import (
 
 from wordwinnow.application.dto import (
     AnalysisSummary,
+)
+from wordwinnow.application.use_cases.process_an_analysis import (
+    DEFINITIONS_PER_ITEM,
+    SENSES_PER_ITEM,
 )
 from wordwinnow.domain.analysis import (
     Analysis,
@@ -836,15 +850,17 @@ class TestRendering:
 
         assert "/mɑːsk/" in text
 
-        assert "= perfidy, perfidiousness; < disloyalty" in text
+        assert "same as perfidy, perfidiousness" in text
+
+        assert "disloyalty" not in text
 
         assert (
             "from https://example.com/mask under CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0)"
         ) in text
 
-        assert f"in the text: {_TREACHERY_SENTENCE}" in text
+        assert f"in the text   {_TREACHERY_SENTENCE}" in text
 
-    def test_a_card_leads_with_a_kind_of_thing_and_lists_the_other_meanings_after_the_sentence(
+    def test_a_card_numbers_a_kind_of_thing_before_a_name_after_the_sentence(
         self,
     ) -> None:
         console = Console(
@@ -861,24 +877,23 @@ class TestRendering:
 
         assert (
             text.index(
-                "a four-wheel covered carriage",
+                "in the text   Holmes saw a neat little landau",
             )
             < text.index(
-                "in the text: Holmes saw a neat little landau",
+                "WordNet       1  a four-wheel covered carriage",
             )
             < text.index(
-                "other meanings, which the text may use instead:",
-            )
-            < text.index(
-                "Soviet physicist",
+                "2  Soviet physicist",
             )
         )
 
-        assert "< carriage" in text
+        assert "carriage" in text
+
+        assert "< carriage" not in text
 
         assert (
-            "Soviet physicist who worked on low temperature physics (1908-1968) (WordNet; a name)  "
-            "= Lev Davidovich Landau"
+            "2  Soviet physicist who worked on low temperature physics (1908-1968) (a name)  "
+            "same as Lev Davidovich Landau"
         ) in text
 
     def test_the_dictionary_s_further_definitions_are_listed_with_their_source_and_part_of_speech(
@@ -915,11 +930,18 @@ class TestRendering:
 
         text = console.export_text()
 
-        assert "A covering that hides the face." in text
+        assert "dictionary    1  A covering that hides the face." in text
 
-        assert "    To hide the face with a covering. (other part of speech) (dictionary)" in text
+        assert "   2  To hide the face with a covering. (other part of speech)" in text
 
-        assert "betrayal of a trust" not in text
+        assert "   3  betrayal of a trust  same as perfidy, perfidiousness" in text
+
+        assert (
+            "  definition 1: from https://example.com/mask under CC BY-SA 3.0 "
+            "(https://creativecommons.org/licenses/by-sa/3.0)"
+        ) in text
+
+        assert "  definition 2: no page or license recorded" in text
 
     def test_the_table_says_once_that_the_cards_hold_the_other_meanings(
         self,
@@ -2263,16 +2285,20 @@ class TestEveryTierIsReadTheSameWay:
         argnames=(
             "tier",
             "word",
-            "struck",
         ),
-        argvalues=_TIER_WORDS,
+        argvalues=tuple(
+            (
+                row[0],
+                row[1],
+            )
+            for row in _TIER_WORDS
+        ),
     )
-    def test_the_facts_after_a_card_s_word_stay_plain(
+    def test_the_facts_after_the_word_on_a_card_stay_plain(
         self,
         *,
         tier: str,
         word: str,
-        struck: bool,
     ) -> None:
         assert f"{word}\x1b[0m  noun  " in _drawn(
             cards=True,
@@ -3073,7 +3099,6 @@ class TestNoFigureOfTheOperatorsIsInTheReport:
                 f"Analysis {analysis.id}",
                 "custom_text",
                 "Status completed",
-                "asked about",
                 "queue wait",
                 "winnowing=",
                 "linguistic_analysis=",
@@ -3083,6 +3108,17 @@ class TestNoFigureOfTheOperatorsIsInTheReport:
             assert (
                 search(
                     pattern=r"reference list \d+, model \d+, frequency heuristic \d+",
+                    string=collapsed,
+                )
+                is None
+            )
+
+            # NOTE:
+            # The operator's figure is a count, `asked about 3 of 4 items`, and a card says of a word that the
+            # dictionary was `not asked about this word`.
+            assert (
+                search(
+                    pattern=r"asked about \d+ of \d+ items",
                     string=collapsed,
                 )
                 is None
@@ -3172,7 +3208,24 @@ class TestTheCards:
             console=console,
         )
 
-        lines = tuple(line.rstrip() for line in console.export_text().splitlines() if line.strip())
+        everything = tuple(line.rstrip() for line in console.export_text().splitlines() if line.strip())
+
+        # NOTE:
+        # The note under the last card starts at the left margin like a card's first line, and is no card.
+        noted = next(
+            position
+            for (
+                position,
+                line,
+            ) in enumerate(
+                iterable=everything,
+            )
+            if line.startswith(
+                "Each card lists some meanings",
+            )
+        )
+
+        lines = everything[:noted]
 
         firsts = tuple(
             line
@@ -3196,29 +3249,35 @@ class TestTheCards:
         assert (
             _widest(
                 "\n".join(
-                    lines,
+                    everything,
                 ),
             )
             <= 80
         )
 
         # NOTE:
-        # The other meanings are set back by four, and a line of one that wraps continues at four.
-        position = lines.index(
-            "  other meanings, which the text may use instead:",
+        # The long meaning of the first card wraps inside its own column, so every line it continues on starts where
+        # the meanings' text starts, after the label and the number.
+        first = lines.index(
+            next(
+                line
+                for line in lines
+                if line.startswith(
+                    "  dictionary    1  foo bar",
+                )
+            ),
         )
 
-        others = lines[position + 1 :]
+        continued = lines[first + 1 : first + 3]
 
-        assert others[0].startswith(
-            "    foo bar",
-        )
+        assert continued
 
         assert all(
             line.startswith(
-                "    ",
+                " " * 19,
             )
-            for line in others[:2]
+            and line[19] != " "
+            for line in continued
         )
 
     def test_a_card_holds_its_lines_in_order_under_its_first(
@@ -3242,7 +3301,15 @@ class TestTheCards:
 
         assert lines[2].rstrip() == "  /mɑːsk/"
 
-        assert lines[3].rstrip() == "  A covering that hides the face."
+        assert lines[3].rstrip() == "  in the text   The King wore a black mask."
+
+        assert lines[4].rstrip() == "  dictionary    1  A covering that hides the face."
+
+        assert lines[5].rstrip() == "  WordNet       no noun meaning in WordNet"
+
+        assert lines[6].rstrip() == (
+            "  from https://example.com/mask under CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0)"
+        )
 
     def test_a_sentence_broken_across_lines_reads_as_one_line_and_keeps_its_other_controls_written_out(
         self,
@@ -3268,9 +3335,2759 @@ class TestTheCards:
 
         lines = tuple(line.rstrip() for line in text.splitlines())
 
-        assert "  in the text: foo bar baz qux quux grault garply \\x1b[31mcorge" in lines
+        assert "  in the text   foo bar baz qux quux grault garply \\x1b[31mcorge" in lines
 
         assert "\x1b" not in text
+
+
+# NOTE:
+# The values of the factors a generated card varies, each a way the card's content can be shaped: what the dictionary
+# gave, how many senses WordNet kept, where examples and related words stand, which senses name something particular,
+# and which provenances the definitions carry.
+_DEFINITION_CASES: Final = (
+    "none-found",
+    "not-found",
+    "unavailable-with-reason",
+    "unavailable-without-reason",
+    "not-asked",
+    "1",
+    "2",
+    "3",
+    "1-other-part-of-speech",
+)
+
+_SENSE_COUNTS: Final = (
+    0,
+    1,
+    2,
+    3,
+)
+
+_PLACES: Final = (
+    "none",
+    "all",
+    "alternate",
+)
+
+_NAMES: Final = (
+    "none",
+    "first",
+    "all",
+)
+
+_PROVENANCE_CASES: Final = (
+    "one-page",
+    "a-page-each",
+    "one-provenance-two-pages",
+    "two-licenses",
+    "page-without-license",
+    "license-without-page",
+    "none-recorded",
+    "first-and-third-share",
+)
+
+_FACTORS: Final = (
+    _DEFINITION_CASES,
+    _SENSE_COUNTS,
+    _PLACES,
+    _PLACES,
+    _NAMES,
+    _PROVENANCE_CASES,
+)
+
+
+@cache
+def _covering() -> tuple[tuple[int, ...], ...]:
+    """
+    Cases that meet every pair of values of two factors, and every pair of a
+    definition case and a sense count with every value of every other factor,
+    chosen greedily from every combination in a fixed order, so that the same
+    cases come out of every run.
+    """
+
+    targets: dict[tuple[int, ...], int] = {}
+
+    def bit(
+        key: tuple[int, ...],
+        /,
+    ) -> int:
+        return targets.setdefault(
+            key,
+            len(
+                targets,
+            ),
+        )
+
+    combinations_of_values = tuple(
+        product(
+            *(
+                range(
+                    len(
+                        factor,
+                    ),
+                )
+                for factor in _FACTORS
+            ),
+        ),
+    )
+
+    masks: list[int] = []
+
+    for combination in combinations_of_values:
+        mask = 0
+
+        for (
+            first,
+            second,
+        ) in combinations(
+            iterable=range(
+                len(
+                    _FACTORS,
+                ),
+            ),
+            r=2,
+        ):
+            mask |= 1 << bit(
+                (
+                    first,
+                    combination[first],
+                    second,
+                    combination[second],
+                ),
+            )
+
+        for other in range(
+            2,
+            len(
+                _FACTORS,
+            ),
+        ):
+            mask |= 1 << bit(
+                (
+                    0,
+                    combination[0],
+                    1,
+                    combination[1],
+                    other,
+                    combination[other],
+                ),
+            )
+
+        masks.append(
+            mask,
+        )
+
+    remaining = (
+        1
+        << len(
+            targets,
+        )
+    ) - 1
+
+    chosen: list[tuple[int, ...]] = []
+
+    while remaining:
+        best = max(
+            range(
+                len(
+                    masks,
+                ),
+            ),
+            key=lambda position: (masks[position] & remaining).bit_count(),
+        )
+
+        chosen.append(
+            combinations_of_values[best],
+        )
+
+        remaining &= ~masks[best]
+
+    return tuple(
+        chosen,
+    )
+
+
+@dataclass(
+    frozen=True,
+    kw_only=True,
+    slots=True,
+)
+@final
+class _Generated:
+    """
+    One generated card and what it must show, written out from the shape that
+    made it and from nothing the renderer computes.
+
+    `blocks` maps each number to the lines of its meaning: the text with its
+    markers and related words, then its example when it has one; `sources` are
+    the source lines; `reasons` are the dictionary's and WordNet's, `None`
+    where the group lists meanings.
+    """
+
+    item: StudyItem
+
+    sentence: str
+
+    blocks: Mapping[int, tuple[str, ...]]
+
+    reasons: tuple[str | None, str | None]
+
+    sources: tuple[str, ...]
+
+    tokens: frozenset[str]
+
+    broader: frozenset[str]
+
+    unshown: frozenset[str]
+
+
+# NOTE:
+# Words that follow a token so that every text is longer than a card's narrowest column and wraps at 80 columns, and
+# stays on one line at 200.
+_FILLER: Final = "foo bar baz qux foo bar baz qux foo bar baz qux"
+
+
+def _token(
+    case: int,
+    field: str,
+    /,
+    *indices: int,
+) -> str:
+    """
+    A word that belongs to one card, one field of it, and one place in that
+    field, and is no part of another word of the same kind: it opens with `q`,
+    four digits for the card, and the field, and closes with `y`.
+    """
+
+    places = "".join(
+        str(
+            object=index,
+        )
+        for index in indices
+    )
+
+    return f"q{case:04d}x{field}{places}y"
+
+
+def _provenance_for(
+    case: int,
+    kind: str,
+    position: int,
+    count: int,
+    /,
+) -> Provenance | None:
+    """
+    The provenance of the definition at `position` of `count` under a shape.
+    """
+
+    def licensed(
+        number: int,
+        /,
+    ) -> License:
+        name = _token(
+            case,
+            "l",
+            number,
+        )
+
+        address = _token(
+            case,
+            "u",
+            number,
+        )
+
+        return License(
+            name=f"License {name}",
+            url=f"https://example.com/{address}",
+        )
+
+    def page(
+        *numbers: int,
+    ) -> tuple[str, ...]:
+        pages: list[str] = []
+
+        for number in numbers:
+            token = _token(
+                case,
+                "p",
+                number,
+            )
+
+            pages.append(
+                f"https://example.com/{token}",
+            )
+
+        return tuple(
+            pages,
+        )
+
+    match kind:
+        case "one-page":
+            return Provenance(
+                license=licensed(
+                    1,
+                ),
+                source_urls=page(
+                    1,
+                ),
+            )
+
+        case "a-page-each":
+            return Provenance(
+                license=licensed(
+                    1,
+                ),
+                source_urls=page(
+                    position % 2 + 1,
+                ),
+            )
+
+        case "one-provenance-two-pages":
+            return Provenance(
+                license=licensed(
+                    1,
+                ),
+                source_urls=page(
+                    1,
+                    2,
+                ),
+            )
+
+        case "two-licenses":
+            return Provenance(
+                license=licensed(
+                    position % 2 + 1,
+                ),
+                source_urls=page(
+                    1,
+                ),
+            )
+
+        case "page-without-license":
+            return Provenance(
+                source_urls=page(
+                    1,
+                    2,
+                )
+                if position == 0 and count > 1
+                else page(
+                    1,
+                ),
+            )
+
+        case "license-without-page":
+            return Provenance(
+                license=licensed(
+                    1,
+                ),
+            )
+
+        case "none-recorded":
+            return (
+                None
+                if position == count - 1
+                else Provenance(
+                    license=licensed(
+                        1,
+                    ),
+                    source_urls=page(
+                        1,
+                    ),
+                )
+            )
+
+        case _:
+            return Provenance(
+                license=licensed(
+                    1,
+                ),
+                source_urls=page(
+                    1,
+                    2,
+                )
+                if position != 1
+                else page(
+                    3,
+                ),
+            )
+
+
+def _line_of(
+    provenance: Provenance | None,
+    covers: int,
+    /,
+) -> str:
+    """
+    The line a provenance must get, written out from the rule: its pages, its
+    license, and `an entry citing` for several pages.
+    """
+
+    if provenance is None:
+        return "no page or license recorded"
+
+    pages = ", ".join(
+        provenance.source_urls,
+    )
+
+    shown_under = (
+        f"under {provenance.license.name} ({provenance.license.url})" if provenance.license is not None else ""
+    )
+
+    if (
+        len(
+            provenance.source_urls,
+        )
+        > 1
+    ):
+        opening = "each from an entry citing" if covers > 1 else "from an entry citing"
+
+        return f"{opening} {pages} {shown_under}".rstrip()
+
+    if pages:
+        return f"from {pages} {shown_under}".rstrip()
+
+    return shown_under
+
+
+def _listed(
+    numbers: Sequence[int],
+    /,
+) -> str:
+    if (
+        len(
+            numbers,
+        )
+        == 1
+    ):
+        return str(
+            object=numbers[0],
+        )
+
+    if (
+        len(
+            numbers,
+        )
+        == 2
+    ):
+        return f"{numbers[0]} and {numbers[1]}"
+
+    return (
+        ", ".join(
+            str(
+                object=number,
+            )
+            for number in numbers[:-1]
+        )
+        + f", and {numbers[-1]}"
+    )
+
+
+def _generated(
+    case: int,
+    combination: Sequence[int],
+    /,
+) -> _Generated:
+    definition_case = _DEFINITION_CASES[combination[0]]
+
+    sense_count = _SENSE_COUNTS[combination[1]]
+
+    examples = _PLACES[combination[2]]
+
+    related = _PLACES[combination[3]]
+
+    names = _NAMES[combination[4]]
+
+    provenances = _PROVENANCE_CASES[combination[5]]
+
+    tokens: list[str] = []
+
+    broader: list[str] = []
+
+    unshown: list[str] = []
+
+    def made(
+        field: str,
+        /,
+        *indices: int,
+    ) -> str:
+        token = _token(
+            case,
+            field,
+            *indices,
+        )
+
+        tokens.append(
+            token,
+        )
+
+        return f"{token} {_FILLER}" if field in "dxeg" else token
+
+    def example_of(
+        field: str,
+        position: int,
+        /,
+    ) -> str | None:
+        if examples == "all" or (examples == "alternate" and position % 2 == 0):
+            return made(
+                field,
+                position,
+            )
+
+        return None
+
+    matched = definition_case != "1-other-part-of-speech"
+
+    count = (
+        int(
+            definition_case,
+        )
+        if definition_case
+        in (
+            "1",
+            "2",
+            "3",
+        )
+        else 1
+        if not matched
+        else 0
+    )
+
+    definitions = tuple(
+        SelectedDefinition(
+            text=made(
+                "d",
+                position,
+            ),
+            example=example_of(
+                "e",
+                position,
+            ),
+            part_of_speech_matched=matched,
+            provenance=_provenance_for(
+                case,
+                provenances,
+                position,
+                count,
+            ),
+        )
+        for position in range(
+            count,
+        )
+    )
+
+    outcome = {
+        "not-found": LookupOutcome.NOT_FOUND,
+        "unavailable-with-reason": LookupOutcome.UNAVAILABLE,
+        "unavailable-without-reason": LookupOutcome.UNAVAILABLE,
+    }.get(
+        definition_case,
+        LookupOutcome.FOUND,
+    )
+
+    dictionary = (
+        None
+        if definition_case == "not-asked"
+        else DictionaryInformation(
+            outcome=outcome,
+            failure_reason=FailureReason.CIRCUIT_OPEN if definition_case == "unavailable-with-reason" else None,
+            phonetic=None,
+            definitions=definitions,
+        )
+    )
+
+    senses: list[LexicalSense] = []
+
+    for position in range(
+        sense_count,
+    ):
+        has_related = related == "all" or (related == "alternate" and position % 2 == 0)
+
+        synonyms = (
+            tuple(
+                made(
+                    "s",
+                    position,
+                    number,
+                )
+                for number in range(
+                    2 + position % 3 + (1 if related == "all" else 0),
+                )
+            )
+            if has_related
+            else ()
+        )
+
+        antonyms = (
+            tuple(
+                made(
+                    "a",
+                    position,
+                    number,
+                )
+                for number in range(
+                    1 + position % 3 + (1 if related == "all" else 0),
+                )
+            )
+            if has_related
+            else ()
+        )
+
+        senses.append(
+            LexicalSense(
+                key=f"foo.n.{position + 1:02d}",
+                part_of_speech=PartOfSpeech.NOUN,
+                gloss=made(
+                    "g",
+                    position,
+                ),
+                example=example_of(
+                    "x",
+                    position,
+                ),
+                synonyms=synonyms,
+                hypernyms=tuple(
+                    made(
+                        "h",
+                        position,
+                        number,
+                    )
+                    for number in range(
+                        2,
+                    )
+                ),
+                antonyms=antonyms,
+                usage_count=1,
+                hyponym_count=0,
+                category="noun.attribute",
+                is_instance=names == "all" or (names == "first" and position == 0),
+            ),
+        )
+
+    opening = made(
+        "t",
+    )
+
+    sentence = f"Sentence {opening} {_FILLER}."
+
+    item = _item(
+        "foo",
+        StudyTier.FOCUS,
+        CefrLevel.B2,
+        example_sentence=sentence,
+        dictionary=dictionary,
+        senses=tuple(
+            senses,
+        ),
+    )
+
+    blocks: dict[int, tuple[str, ...]] = {}
+
+    for (
+        position,
+        definition,
+    ) in enumerate(
+        iterable=definitions,
+    ):
+        marker = "" if definition.part_of_speech_matched else " (other part of speech)"
+
+        blocks[position + 1] = (
+            definition.text + marker,
+            *((definition.example,) if definition.example else ()),
+        )
+
+    # NOTE:
+    # WordNet's order, written out from the rule: the first sense that names a kind of thing stands first, and every
+    # other sense stays in its stored place; when every sense names something particular, all keep their order.
+    kinds = tuple(
+        index
+        for (
+            index,
+            sense,
+        ) in enumerate(
+            iterable=senses,
+        )
+        if not sense.is_instance
+    )
+
+    first = kinds[0] if kinds else 0
+
+    order = (
+        (
+            first,
+            *(
+                index
+                for index in range(
+                    sense_count,
+                )
+                if index != first
+            ),
+        )
+        if senses
+        else ()
+    )
+
+    for (
+        offset,
+        index,
+    ) in enumerate(
+        iterable=order,
+    ):
+        sense = senses[index]
+
+        synonyms = ", ".join(
+            sense.synonyms[:3],
+        )
+
+        antonyms = ", ".join(
+            sense.antonyms[:2],
+        )
+
+        words = "; ".join(
+            part
+            for part in (
+                f"same as {synonyms}" if sense.synonyms else "",
+                f"opposite of {antonyms}" if sense.antonyms else "",
+            )
+            if part
+        )
+
+        unshown.extend(
+            sense.synonyms[3:],
+        )
+
+        unshown.extend(
+            sense.antonyms[2:],
+        )
+
+        broader.extend(
+            sense.hypernyms,
+        )
+
+        blocks[count + offset + 1] = (
+            sense.gloss + (" (a name)" if sense.is_instance else "") + (f"  {words}" if words else ""),
+            *((sense.example,) if sense.example else ()),
+        )
+
+    reason = {
+        "unavailable-with-reason": "unknown: the dictionary was unavailable (circuit open)",
+        "unavailable-without-reason": "unknown: the dictionary was unavailable",
+        "not-asked": "not asked about this word",
+    }.get(
+        definition_case,
+        "no definition found",
+    )
+
+    covered: dict[Provenance | None, list[int]] = {}
+
+    for (
+        position,
+        definition,
+    ) in enumerate(
+        iterable=definitions,
+        start=1,
+    ):
+        covered.setdefault(
+            definition.provenance,
+            [],
+        ).append(
+            position,
+        )
+
+    sources: list[str] = []
+
+    for (
+        provenance,
+        numbers,
+    ) in covered.items():
+        said = _line_of(
+            provenance,
+            len(
+                numbers,
+            ),
+        )
+
+        if (
+            len(
+                covered,
+            )
+            == 1
+        ):
+            sources.append(
+                said,
+            )
+
+            continue
+
+        word = (
+            "definitions"
+            if len(
+                numbers,
+            )
+            > 1
+            else "definition"
+        )
+
+        listed = _listed(
+            numbers,
+        )
+
+        sources.append(
+            f"{word} {listed}: {said}",
+        )
+
+    return _Generated(
+        item=item,
+        sentence=sentence,
+        blocks=MappingProxyType(
+            mapping=blocks,
+        ),
+        reasons=(
+            None if definitions else reason,
+            None if senses else "no noun meaning in WordNet",
+        ),
+        sources=tuple(
+            sources,
+        ),
+        tokens=frozenset(
+            tokens,
+        ),
+        broader=frozenset(
+            broader,
+        ),
+        unshown=frozenset(
+            unshown,
+        ),
+    )
+
+
+def _generated_cards() -> tuple[_Generated, ...]:
+    return tuple(
+        _generated(
+            case,
+            combination,
+        )
+        for (
+            case,
+            combination,
+        ) in enumerate(
+            iterable=_covering(),
+        )
+    )
+
+
+@dataclass(
+    frozen=True,
+    kw_only=True,
+    slots=True,
+)
+@final
+class _Parsed:
+    """
+    A card drawn without color and read back: its lines as the card draws
+    them.
+    """
+
+    sentence: str | None
+
+    reasons: tuple[str | None, str | None]
+
+    blocks: Mapping[int, tuple[str, ...]]
+
+    sources: tuple[str, ...]
+
+    order: tuple[str, ...]
+
+
+def _parsed(
+    text: str,
+    /,
+) -> _Parsed:
+    """
+    Read a card back into the sentence, the reasons, one block for each
+    number, and the source lines, by where each line starts: a label in the
+    first 14 cells, a number in the 16th, the meanings' text from the 19th.
+    """
+
+    sentence: str | None = None
+
+    reasons: dict[str, str | None] = {
+        "dictionary": None,
+        "WordNet": None,
+    }
+
+    blocks: dict[int, list[str]] = {}
+
+    sources: list[str] = []
+
+    order: list[str] = []
+
+    current: list[str] | None = None
+
+    for raw in text.splitlines():
+        line = raw.rstrip()
+
+        label = line[:14].strip()
+
+        if label == "in the text":
+            sentence = line[16:]
+
+            order.append(
+                "sentence",
+            )
+
+            current = None
+
+        elif label in reasons:
+            order.append(
+                label,
+            )
+
+            if (
+                len(
+                    line,
+                )
+                > 18
+                and line[16].isdigit()
+                and line[17:19] == "  "
+            ):
+                current = blocks.setdefault(
+                    int(
+                        line[16],
+                    ),
+                    [],
+                )
+
+                current.append(
+                    line[19:],
+                )
+
+            else:
+                reasons[label] = line[16:]
+
+                current = None
+
+        elif (
+            len(
+                line,
+            )
+            > 18
+            and line[:16].strip() == ""
+            and line[16].isdigit()
+            and line[17:19] == "  "
+        ):
+            current = blocks.setdefault(
+                int(
+                    line[16],
+                ),
+                [],
+            )
+
+            current.append(
+                line[19:],
+            )
+
+        elif current is not None and line.startswith(
+            " " * 19,
+        ):
+            current.append(
+                line[19:],
+            )
+
+        elif line.startswith(
+            "  ",
+        ) and not line.startswith(
+            "   ",
+        ):
+            sources.append(
+                line[2:],
+            )
+
+            order.append(
+                "source",
+            )
+
+            current = None
+
+        else:
+            current = None
+
+    return _Parsed(
+        sentence=sentence,
+        reasons=(
+            reasons["dictionary"],
+            reasons["WordNet"],
+        ),
+        blocks=MappingProxyType(
+            mapping={
+                number: tuple(
+                    lines,
+                )
+                for (
+                    number,
+                    lines,
+                ) in blocks.items()
+            },
+        ),
+        sources=tuple(
+            sources,
+        ),
+        order=tuple(
+            order,
+        ),
+    )
+
+
+_LABELS: Final = (
+    "",
+    "dictionary",
+    "WordNet",
+)
+
+# NOTE:
+# Wordings a card must not hold: one that sets a meaning above the others, one that claims every meaning, and one that
+# asks the learner to choose.
+_NOT_SAID: Final = (
+    "other meanings",
+    "every meaning",
+    "all meanings",
+    "instead",
+    "choose",
+    "pick",
+    "select",
+    "decide",
+    "best",
+    "correct",
+)
+
+
+def _covers(
+    source: str,
+    number: int,
+    /,
+) -> bool:
+    """
+    Whether a source line covers the definition at `number`: a line with no
+    numbers covers every definition, and one with numbers covers those it
+    lists.
+    """
+
+    if not source.startswith(
+        "definition",
+    ):
+        return True
+
+    listed = (
+        source.split(
+            sep=":",
+            maxsplit=1,
+        )[0]
+        .removeprefix(
+            "definitions ",
+        )
+        .removeprefix(
+            "definition ",
+        )
+    )
+
+    return number in {
+        int(
+            word,
+        )
+        for word in findall(
+            pattern=r"\d+",
+            string=listed,
+        )
+    }
+
+
+def _card_text(
+    study_item: StudyItem,
+    /,
+    *,
+    width: int,
+) -> str:
+    """
+    The card of `study_item` at `width` without color, its first line and the
+    note under it included.
+    """
+
+    console = Console(
+        width=width,
+        record=True,
+    )
+
+    render_cards(
+        items=(study_item,),
+        console=console,
+    )
+
+    return console.export_text()
+
+
+def _assert_every_pair_is_met() -> None:
+    """
+    Fail unless the generated cases meet every pair of values of two factors,
+    and every pair of a definition case and a sense count with every value of
+    every other factor.
+    """
+
+    cases = _covering()
+
+    assert len(
+        cases,
+    ) == len(
+        frozenset(
+            cases,
+        ),
+    )
+
+    for (
+        first,
+        second,
+    ) in combinations(
+        iterable=range(
+            len(
+                _FACTORS,
+            ),
+        ),
+        r=2,
+    ):
+        assert {
+            (
+                case[first],
+                case[second],
+            )
+            for case in cases
+        } == {
+            (
+                one,
+                other,
+            )
+            for one in range(
+                len(
+                    _FACTORS[first],
+                ),
+            )
+            for other in range(
+                len(
+                    _FACTORS[second],
+                ),
+            )
+        }, (
+            first,
+            second,
+        )
+
+    for other in range(
+        2,
+        len(
+            _FACTORS,
+        ),
+    ):
+        assert {
+            (
+                case[0],
+                case[1],
+                case[other],
+            )
+            for case in cases
+        } == {
+            (
+                one,
+                two,
+                value,
+            )
+            for one in range(
+                len(
+                    _FACTORS[0],
+                ),
+            )
+            for two in range(
+                len(
+                    _FACTORS[1],
+                ),
+            )
+            for value in range(
+                len(
+                    _FACTORS[other],
+                ),
+            )
+        }, other
+
+
+@final
+class TestTheMeaningsOfACard:
+    def test_each_meaning_stands_with_its_own_example_its_own_related_words_and_its_own_source(
+        self,
+    ) -> None:
+        _assert_every_pair_is_met()
+
+        for generated in _generated_cards():
+            text = _card_text(
+                generated.item,
+                width=200,
+            )
+
+            parsed = _parsed(
+                text,
+            )
+
+            # NOTE:
+            # Each number is one block, numbered from 1 with no gap, the dictionary's definitions first and then
+            # WordNet's senses in the order of the rule, each block holding its own text, its own markers, its own
+            # related words, and its own example, and nothing else, so no related word stands in a dictionary block.
+            assert dict(
+                parsed.blocks,
+            ) == dict(
+                generated.blocks,
+            ), generated.item
+
+            # NOTE:
+            # The numbers stand in the order they are drawn, so meaning 1 is the first meaning on the card.
+            assert list(
+                parsed.blocks,
+            ) == list(
+                range(
+                    1,
+                    len(
+                        generated.blocks,
+                    )
+                    + 1,
+                ),
+            )
+
+            assert parsed.sentence == generated.sentence
+
+            assert parsed.reasons == generated.reasons, generated.item
+
+            assert parsed.sources == generated.sources, generated.item
+
+            # NOTE:
+            # A word of a card that is shown is on the card once, and no broader term and no synonym or opposite
+            # beyond the first three and two is anywhere on it.
+            for token in generated.tokens - generated.unshown - generated.broader:
+                assert (
+                    text.count(
+                        token,
+                    )
+                    == 1
+                ), token
+
+            for token in generated.broader | generated.unshown:
+                assert token not in text, token
+
+    def test_every_definition_is_covered_by_one_line_made_from_its_own_provenance(
+        self,
+    ) -> None:
+        covering_lines = 0
+
+        for generated in _generated_cards():
+            dictionary = generated.item.dictionary
+
+            definitions = dictionary.definitions if dictionary is not None else ()
+
+            sources = _parsed(
+                _card_text(
+                    generated.item,
+                    width=200,
+                ),
+            ).sources
+
+            for (
+                number,
+                definition,
+            ) in enumerate(
+                iterable=definitions,
+                start=1,
+            ):
+                covering = tuple(
+                    source
+                    for source in sources
+                    if _covers(
+                        source,
+                        number,
+                    )
+                )
+
+                assert (
+                    len(
+                        covering,
+                    )
+                    == 1
+                ), (
+                    number,
+                    sources,
+                )
+
+                pages = frozenset(
+                    findall(
+                        pattern=r"https://example\.com/q\d{4}xp\dy",
+                        string=covering[0],
+                    ),
+                )
+
+                assert pages == frozenset(
+                    definition.provenance.source_urls if definition.provenance is not None else (),
+                ), (
+                    number,
+                    sources,
+                )
+
+                covering_lines += 1
+
+            for source in sources:
+                if source.startswith(
+                    "definitions ",
+                ):
+                    provenances = {
+                        definitions[number - 1].provenance
+                        for number in range(
+                            1,
+                            len(
+                                definitions,
+                            )
+                            + 1,
+                        )
+                        if _covers(
+                            source,
+                            number,
+                        )
+                    }
+
+                    assert (
+                        len(
+                            provenances,
+                        )
+                        == 1
+                    ), sources
+
+        assert covering_lines > 200
+
+    def test_meaning_one_is_the_meaning_the_row_shows(
+        self,
+    ) -> None:
+        shown = 0
+
+        for generated in _generated_cards():
+            if generated.item.gloss is None:
+                continue
+
+            meaning = meaning_of(
+                study_item=generated.item,
+                mark_source=False,
+            )
+
+            shown += 1
+
+            first = _parsed(
+                _card_text(
+                    generated.item,
+                    width=200,
+                ),
+            ).blocks[1][0]
+
+            assert first == meaning or first.startswith(
+                (
+                    f"{meaning}  same as",
+                    f"{meaning}  opposite of",
+                    f"{meaning} (a name)",
+                ),
+            ), generated.item
+
+        assert shown > 100
+
+    def test_every_line_between_one_number_and_the_next_starts_in_the_value_column_at_80_columns(
+        self,
+    ) -> None:
+        wrapped = 0
+
+        for generated in _generated_cards():
+            text = _card_text(
+                generated.item,
+                width=80,
+            )
+
+            assert "…" not in text
+
+            inside = False
+
+            for raw in text.splitlines():
+                line = raw.rstrip()
+
+                if (
+                    len(
+                        line,
+                    )
+                    > 18
+                    and line[16].isdigit()
+                    and line[17:19] == "  "
+                    and line[:14].strip() in _LABELS
+                ):
+                    inside = True
+
+                    continue
+
+                if not inside or not line.startswith(
+                    "  ",
+                ):
+                    continue
+
+                if line.startswith(
+                    " " * 16,
+                ):
+                    assert (
+                        line.startswith(
+                            " " * 19,
+                        )
+                        and line[19] != " "
+                    ), line
+
+                    wrapped += 1
+
+                else:
+                    inside = False
+
+            # NOTE:
+            # Folded, a block is its lines read together, so nothing is lost where a line breaks.
+            parsed = _parsed(
+                text,
+            )
+
+            assert {
+                number: _words(
+                    " ".join(
+                        lines,
+                    ),
+                )
+                for (
+                    number,
+                    lines,
+                ) in parsed.blocks.items()
+            } == {
+                number: _words(
+                    " ".join(
+                        lines,
+                    ),
+                )
+                for (
+                    number,
+                    lines,
+                ) in generated.blocks.items()
+            }, generated.item
+
+        assert wrapped > len(
+            _covering(),
+        )
+
+
+@final
+class TestTheOrderOfACard:
+    def test_a_card_holds_its_sentence_then_the_dictionary_then_wordnet_then_the_sources_and_asks_for_no_choice(
+        self,
+    ) -> None:
+        for generated in _generated_cards():
+            text = _card_text(
+                generated.item,
+                width=200,
+            )
+
+            parsed = _parsed(
+                text,
+            )
+
+            order = parsed.order
+
+            # NOTE:
+            # WordNet's numbering continues the dictionary's on one run and never starts again at 1.
+            assert list(
+                parsed.blocks,
+            ) == list(
+                range(
+                    1,
+                    len(
+                        generated.blocks,
+                    )
+                    + 1,
+                ),
+            ), generated.item
+
+            assert order[:3] == (
+                "sentence",
+                "dictionary",
+                "WordNet",
+            ), generated.item
+
+            assert order[3:] == ("source",) * len(
+                generated.sources,
+            ), generated.item
+
+            assert text.splitlines()[1].startswith(
+                "focus  foo  noun  B2 (reference list)  x2",
+            )
+
+            for phrase in _NOT_SAID:
+                assert phrase not in text, (
+                    phrase,
+                    generated.item,
+                )
+
+    def test_the_first_line_and_the_pronunciation_stand_above_the_sentence(
+        self,
+    ) -> None:
+        lines = _card_text(
+            _ITEMS[0],
+            width=80,
+        ).splitlines()
+
+        assert lines[1].rstrip() == "focus  mask  noun  B2 (reference list)  x2"
+
+        assert lines[2].rstrip() == "  /mɑːsk/"
+
+        assert lines[3].startswith(
+            "  in the text   ",
+        )
+
+
+def _weight_of(
+    drawn: str,
+    text: str,
+    /,
+) -> frozenset[str]:
+    """
+    The parameters of the escape sequence that opens `text` where a card draws
+    it, as `_opened` finds them, with the spaces a column pads a cell by
+    allowed on either side of `text` inside the run.
+    """
+
+    escaped = escape(
+        pattern=text,
+    )
+
+    match = search(
+        pattern=rf"\x1b\[([0-9;]*)m {{0,}}{escaped} {{0,}}\x1b\[0m",
+        string=drawn,
+    )
+
+    assert match is not None, text
+
+    return frozenset(
+        match[1].split(
+            sep=";",
+        ),
+    )
+
+
+def _item_with(
+    *,
+    dictionary: DictionaryInformation | None,
+    senses: tuple[LexicalSense, ...] = (),
+) -> StudyItem:
+    return _item(
+        "foo",
+        StudyTier.FOCUS,
+        CefrLevel.B2,
+        example_sentence="foo bar baz",
+        dictionary=dictionary,
+        senses=senses,
+    )
+
+
+def _drawn_card(
+    study_item: StudyItem,
+    /,
+    *,
+    no_color: bool = False,
+    width: int = 300,
+) -> str:
+    """
+    The card of `study_item` as a terminal of sixteen colors receives it.
+    """
+
+    stream = StringIO()
+
+    render_cards(
+        items=(study_item,),
+        console=Console(
+            color_system="standard",
+            force_terminal=True,
+            file=stream,
+            width=width,
+            no_color=no_color,
+        ),
+    )
+
+    return stream.getvalue()
+
+
+@final
+class TestTheReasonsOfACard:
+    @mark.parametrize(
+        argnames=(
+            "dictionary",
+            "said",
+        ),
+        argvalues=(
+            (
+                None,
+                "not asked about this word",
+            ),
+            (
+                DictionaryInformation(
+                    outcome=LookupOutcome.NOT_FOUND,
+                    failure_reason=None,
+                    phonetic=None,
+                    definitions=(),
+                ),
+                "no definition found",
+            ),
+            (
+                DictionaryInformation(
+                    outcome=LookupOutcome.FOUND,
+                    failure_reason=None,
+                    phonetic=None,
+                    definitions=(),
+                ),
+                "no definition found",
+            ),
+            (
+                DictionaryInformation(
+                    outcome=LookupOutcome.UNAVAILABLE,
+                    failure_reason=FailureReason.CIRCUIT_OPEN,
+                    phonetic=None,
+                    definitions=(),
+                ),
+                "unknown: the dictionary was unavailable (circuit open)",
+            ),
+            (
+                DictionaryInformation(
+                    outcome=LookupOutcome.UNAVAILABLE,
+                    failure_reason=None,
+                    phonetic=None,
+                    definitions=(),
+                ),
+                "unknown: the dictionary was unavailable",
+            ),
+        ),
+        ids=(
+            "not asked",
+            "not found",
+            "found with none",
+            "unavailable with a reason",
+            "unavailable without one",
+        ),
+    )
+    def test_each_state_of_the_dictionary_with_no_definition_says_its_own_words_in_dim_italics_on_the_label_s_line(
+        self,
+        *,
+        dictionary: DictionaryInformation | None,
+        said: str,
+    ) -> None:
+        study_item = _item_with(
+            dictionary=dictionary,
+        )
+
+        lines = tuple(
+            line.rstrip()
+            for line in _card_text(
+                study_item,
+                width=80,
+            ).splitlines()
+        )
+
+        assert f"  dictionary    {said}" in lines
+
+        assert _weight_of(
+            _drawn_card(
+                study_item,
+            ),
+            said,
+        ) == frozenset(
+            (
+                "2",
+                "3",
+            ),
+        )
+
+    def test_a_word_wordnet_has_no_sense_for_says_so_in_its_own_group_in_dim_italics(
+        self,
+    ) -> None:
+        study_item = _item_with(
+            dictionary=None,
+        )
+
+        lines = tuple(
+            line.rstrip()
+            for line in _card_text(
+                study_item,
+                width=80,
+            ).splitlines()
+        )
+
+        assert "  WordNet       no noun meaning in WordNet" in lines
+
+        assert _weight_of(
+            _drawn_card(
+                study_item,
+            ),
+            "no noun meaning in WordNet",
+        ) == frozenset(
+            (
+                "2",
+                "3",
+            ),
+        )
+
+
+@final
+class TestTheMarkersOfACard:
+    def test_a_definition_of_another_part_of_speech_is_marked_after_its_text(
+        self,
+    ) -> None:
+        study_item = _item_with(
+            dictionary=DictionaryInformation(
+                outcome=LookupOutcome.FOUND,
+                failure_reason=None,
+                phonetic=None,
+                definitions=(
+                    SelectedDefinition(
+                        text="foo",
+                        example=None,
+                        part_of_speech_matched=True,
+                    ),
+                    SelectedDefinition(
+                        text="bar",
+                        example=None,
+                        part_of_speech_matched=False,
+                    ),
+                ),
+            ),
+        )
+
+        lines = tuple(
+            line.rstrip()
+            for line in _card_text(
+                study_item,
+                width=80,
+            ).splitlines()
+        )
+
+        assert "  dictionary    1  foo" in lines
+
+        assert "                2  bar (other part of speech)" in lines
+
+    def test_a_name_is_marked_and_never_first_while_a_kind_of_thing_is_kept(
+        self,
+    ) -> None:
+        text = _card_text(
+            _LANDAU,
+            width=300,
+        )
+
+        lines = tuple(line.rstrip() for line in text.splitlines())
+
+        assert any(
+            line.startswith(
+                "  WordNet       1  a four-wheel covered carriage",
+            )
+            for line in lines
+        )
+
+        assert not any(
+            line.startswith(
+                "  WordNet       1  ",
+            )
+            and "(a name)" in line
+            for line in lines
+        )
+
+        assert any(
+            line.startswith(
+                "                2  Soviet physicist",
+            )
+            and "(a name)  same as" in line
+            for line in lines
+        )
+
+    def test_every_sense_a_name_keeps_the_stored_order_and_marks_each(
+        self,
+    ) -> None:
+        names = tuple(
+            replace(
+                _sense(
+                    gloss,
+                ),
+                is_instance=True,
+            )
+            for gloss in (
+                "foo",
+                "bar",
+                "baz",
+            )
+        )
+
+        lines = tuple(
+            line.rstrip()
+            for line in _card_text(
+                _item_with(
+                    dictionary=None,
+                    senses=names,
+                ),
+                width=80,
+            ).splitlines()
+        )
+
+        assert "  WordNet       1  foo (a name)" in lines
+
+        assert "                2  bar (a name)" in lines
+
+        assert "                3  baz (a name)" in lines
+
+
+def _item_with_provenances(
+    *provenances: Provenance | None,
+) -> StudyItem:
+    return _item_with(
+        dictionary=DictionaryInformation(
+            outcome=LookupOutcome.FOUND,
+            failure_reason=None,
+            phonetic=None,
+            definitions=tuple(
+                SelectedDefinition(
+                    text=f"foo {number}",
+                    example=None,
+                    part_of_speech_matched=True,
+                    provenance=provenance,
+                )
+                for (
+                    number,
+                    provenance,
+                ) in enumerate(
+                    iterable=provenances,
+                    start=1,
+                )
+            ),
+        ),
+    )
+
+
+def _sources_of(
+    study_item: StudyItem,
+    /,
+) -> tuple[str, ...]:
+    return _parsed(
+        _card_text(
+            study_item,
+            width=300,
+        ),
+    ).sources
+
+
+_CC: Final = License(
+    name="CC BY-SA 3.0",
+    url="https://creativecommons.org/licenses/by-sa/3.0",
+)
+
+_OTHER_LICENSE: Final = License(
+    name="foo license",
+    url="https://example.com/license",
+)
+
+_CC_TEXT: Final = "under CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0)"
+
+
+@final
+class TestTheSourceLinesOfACard:
+    def test_one_provenance_citing_one_page_prints_the_line_the_base_printed(
+        self,
+    ) -> None:
+        pas = Provenance(
+            license=_CC,
+            source_urls=("https://en.wiktionary.org/wiki/pas",),
+        )
+
+        assert _sources_of(
+            _item_with_provenances(
+                pas,
+                pas,
+                pas,
+            ),
+        ) == (f"from https://en.wiktionary.org/wiki/pas {_CC_TEXT}",)
+
+    def test_one_provenance_citing_two_pages_for_every_definition_prints_one_line_for_each_from_an_entry(
+        self,
+    ) -> None:
+        around = Provenance(
+            license=_CC,
+            source_urls=(
+                "https://en.wiktionary.org/wiki/around",
+                "https://en.wiktionary.org/wiki/round",
+            ),
+        )
+
+        assert _sources_of(
+            _item_with_provenances(
+                around,
+                around,
+                around,
+            ),
+        ) == (
+            "each from an entry citing https://en.wiktionary.org/wiki/around, https://en.wiktionary.org/wiki/round "
+            f"{_CC_TEXT}",
+        )
+
+        assert _sources_of(
+            _item_with_provenances(
+                around,
+            ),
+        ) == (
+            "from an entry citing https://en.wiktionary.org/wiki/around, https://en.wiktionary.org/wiki/round "
+            f"{_CC_TEXT}",
+        )
+
+    def test_holmes_gets_a_line_for_each_definition_and_names_a_page_only_where_it_is_cited(
+        self,
+    ) -> None:
+        assert _sources_of(
+            _item_with_provenances(
+                Provenance(
+                    license=_CC,
+                    source_urls=("https://en.wiktionary.org/wiki/holmes",),
+                ),
+                Provenance(
+                    license=_CC,
+                    source_urls=(
+                        "https://en.wiktionary.org/wiki/holme",
+                        "https://en.wiktionary.org/wiki/holmes",
+                    ),
+                ),
+            ),
+        ) == (
+            f"definition 1: from https://en.wiktionary.org/wiki/holmes {_CC_TEXT}",
+            "definition 2: from an entry citing https://en.wiktionary.org/wiki/holme, "
+            f"https://en.wiktionary.org/wiki/holmes {_CC_TEXT}",
+        )
+
+    def test_pas_gets_one_line_for_the_two_definitions_that_share_a_provenance_and_one_for_the_third(
+        self,
+    ) -> None:
+        assert _sources_of(
+            _item_with_provenances(
+                Provenance(
+                    license=_CC,
+                    source_urls=("https://en.wiktionary.org/wiki/pas",),
+                ),
+                Provenance(
+                    license=_CC,
+                    source_urls=("https://en.wiktionary.org/wiki/pas",),
+                ),
+                Provenance(
+                    license=_CC,
+                    source_urls=(
+                        "https://en.wiktionary.org/wiki/pa",
+                        "https://en.wiktionary.org/wiki/pas",
+                    ),
+                ),
+            ),
+        ) == (
+            f"definitions 1 and 2: from https://en.wiktionary.org/wiki/pas {_CC_TEXT}",
+            "definition 3: from an entry citing https://en.wiktionary.org/wiki/pa, "
+            f"https://en.wiktionary.org/wiki/pas {_CC_TEXT}",
+        )
+
+    def test_two_provenances_under_two_licenses_print_two_numbered_lines_each_with_its_own_license(
+        self,
+    ) -> None:
+        assert _sources_of(
+            _item_with_provenances(
+                Provenance(
+                    license=_CC,
+                    source_urls=("https://example.com/foo",),
+                ),
+                Provenance(
+                    license=_OTHER_LICENSE,
+                    source_urls=("https://example.com/bar",),
+                ),
+            ),
+        ) == (
+            f"definition 1: from https://example.com/foo {_CC_TEXT}",
+            "definition 2: from https://example.com/bar under foo license (https://example.com/license)",
+        )
+
+    def test_definitions_one_and_three_that_share_a_provenance_come_first_and_the_second_has_its_own_line(
+        self,
+    ) -> None:
+        shared = Provenance(
+            license=_CC,
+            source_urls=("https://example.com/foo",),
+        )
+
+        assert _sources_of(
+            _item_with_provenances(
+                shared,
+                Provenance(
+                    license=_CC,
+                    source_urls=("https://example.com/bar",),
+                ),
+                shared,
+            ),
+        ) == (
+            f"definitions 1 and 3: from https://example.com/foo {_CC_TEXT}",
+            f"definition 2: from https://example.com/bar {_CC_TEXT}",
+        )
+
+    def test_four_definitions_that_share_a_provenance_are_listed_as_english_lists_them(
+        self,
+    ) -> None:
+        shared = Provenance(
+            license=_CC,
+            source_urls=("https://example.com/foo",),
+        )
+
+        assert (
+            _sources_of(
+                _item_with_provenances(
+                    shared,
+                    shared,
+                    Provenance(
+                        license=_CC,
+                        source_urls=("https://example.com/bar",),
+                    ),
+                    shared,
+                ),
+            )[0]
+            == f"definitions 1, 2, and 4: from https://example.com/foo {_CC_TEXT}"
+        )
+
+    def test_a_provenance_without_a_license_prints_its_page_alone_and_one_without_a_page_its_license_alone(
+        self,
+    ) -> None:
+        assert _sources_of(
+            _item_with_provenances(
+                Provenance(
+                    source_urls=("https://example.com/foo",),
+                ),
+            ),
+        ) == ("from https://example.com/foo",)
+
+        assert _sources_of(
+            _item_with_provenances(
+                Provenance(
+                    license=_CC,
+                ),
+            ),
+        ) == (_CC_TEXT,)
+
+    def test_a_definition_with_no_provenance_beside_others_prints_its_numbered_line_and_alone_an_unnumbered_one(
+        self,
+    ) -> None:
+        assert _sources_of(
+            _item_with_provenances(
+                Provenance(
+                    license=_CC,
+                    source_urls=("https://example.com/foo",),
+                ),
+                None,
+            ),
+        ) == (
+            f"definition 1: from https://example.com/foo {_CC_TEXT}",
+            "definition 2: no page or license recorded",
+        )
+
+        assert _sources_of(
+            _item_with_provenances(
+                None,
+            ),
+        ) == ("no page or license recorded",)
+
+    def test_no_definition_prints_no_source_line(
+        self,
+    ) -> None:
+        assert (
+            _sources_of(
+                _item_with(
+                    dictionary=None,
+                    senses=(_PERFIDY,),
+                ),
+            )
+            == ()
+        )
+
+    def test_the_source_lines_are_the_last_lines_of_a_card_and_stay_whole_at_80_columns(
+        self,
+    ) -> None:
+        text = _card_text(
+            _item_with_provenances(
+                Provenance(
+                    license=_CC,
+                    source_urls=("https://en.wiktionary.org/wiki/foo",),
+                ),
+            ),
+            width=80,
+        )
+
+        lines = tuple(line.rstrip() for line in text.splitlines())
+
+        assert lines[-5] == f"  from https://en.wiktionary.org/wiki/foo {_CC_TEXT}"
+
+        assert lines[-4] == ""
+
+        assert lines[-3].startswith(
+            "Each card lists some meanings",
+        )
+
+
+# NOTE:
+# The note under the last card, as it is written, held beside the two limits it counts.
+_CARDS_NOTE_TEXT: Final = (
+    "Each card lists some meanings of its word: those this analysis kept, up to three from each source. Its sentence "
+    "is the first in the text that uses the word. Which meaning the text uses there is not marked; that is yours to "
+    "judge."
+)
+
+
+@final
+class TestTheNoteUnderTheCards:
+    def test_the_note_is_said_once_after_the_last_card_and_before_the_footer_and_with_no_card_not_at_all(
+        self,
+    ) -> None:
+        empty = Console(
+            width=300,
+            record=True,
+        )
+
+        render_cards(
+            items=(),
+            console=empty,
+        )
+
+        assert empty.export_text() == ""
+
+        analysis = _completed()
+
+        console = Console(
+            width=300,
+            record=True,
+        )
+
+        render_cards(
+            items=analysis.items,
+            console=console,
+        )
+
+        render_footer(
+            analysis=analysis,
+            items=analysis.items,
+            available=len(
+                analysis.items,
+            ),
+            remote=False,
+            console=console,
+        )
+
+        text = console.export_text()
+
+        assert (
+            text.count(
+                _CARDS_NOTE_TEXT,
+            )
+            == 1
+        )
+
+        lines = tuple(line.rstrip() for line in text.splitlines())
+
+        position = lines.index(
+            _CARDS_NOTE_TEXT,
+        )
+
+        assert lines[position - 1] == ""
+
+        assert lines[position - 2] != ""
+
+        assert lines[position + 1] == ""
+
+        assert "shows this again" in lines[position + 2]
+
+    def test_the_note_is_dim_and_the_limits_it_counts_are_three(
+        self,
+    ) -> None:
+        assert _weight_of(
+            _drawn_card(
+                _ITEMS[0],
+            ),
+            _CARDS_NOTE_TEXT,
+        ) == frozenset(
+            ("2",),
+        )
+
+        assert "up to three from each source" in _CARDS_NOTE_TEXT
+
+        assert (
+            DEFINITIONS_PER_ITEM,
+            SENSES_PER_ITEM,
+        ) == (
+            3,
+            3,
+        )
+
+
+@final
+class TestTheWeightsOfACard:
+    def test_each_part_of_a_card_has_the_weight_of_its_role(
+        self,
+    ) -> None:
+        example = "foo bar baz"
+
+        study_item = _item_with(
+            dictionary=DictionaryInformation(
+                outcome=LookupOutcome.FOUND,
+                failure_reason=None,
+                phonetic=None,
+                definitions=(
+                    SelectedDefinition(
+                        text="a definition",
+                        example=example,
+                        part_of_speech_matched=False,
+                        provenance=Provenance(
+                            license=_CC,
+                            source_urls=("https://example.com/foo",),
+                        ),
+                    ),
+                ),
+            ),
+            senses=(
+                replace(
+                    _WITH_AN_OPPOSITE,
+                    is_instance=True,
+                    example="a sense example",
+                ),
+            ),
+        )
+
+        drawn = _drawn_card(
+            study_item,
+        )
+
+        dim = frozenset(
+            ("2",),
+        )
+
+        italic = frozenset(
+            ("3",),
+        )
+
+        for label in (
+            "  in the text",
+            "  dictionary",
+            "  WordNet",
+        ):
+            assert (
+                _weight_of(
+                    drawn,
+                    label,
+                )
+                == dim
+            ), label
+
+        for number in (
+            "1",
+            "2",
+        ):
+            assert (
+                _weight_of(
+                    drawn,
+                    number,
+                )
+                == dim
+            ), number
+
+        assert (
+            _weight_of(
+                drawn,
+                "foo bar baz",
+            )
+            == italic
+        )
+
+        assert (
+            _weight_of(
+                drawn,
+                "a sense example",
+            )
+            == italic
+        )
+
+        for dimmed in (
+            " (other part of speech)",
+            " (a name)",
+            "  same as perfidy, perfidiousness; opposite of foo, bar",
+        ):
+            assert (
+                _weight_of(
+                    drawn,
+                    dimmed,
+                )
+                == dim
+            ), dimmed
+
+        # NOTE:
+        # A meaning and the sentence's neighbors that are plain have no escape sequence before them at all.
+        for plain in (
+            "a definition",
+            "betrayal of a trust",
+        ):
+            assert plain in drawn
+
+            escaped = escape(
+                pattern=plain,
+            )
+
+            assert (
+                search(
+                    pattern=rf"\x1b\[(?!0m)[0-9;]*m {{0,}}{escaped}",
+                    string=drawn,
+                )
+                is None
+            ), plain
+
+        assert (
+            _weight_of(
+                drawn,
+                "  from https://example.com/foo under CC BY-SA 3.0 (https://creativecommons.org/licenses/by-sa/3.0)",
+            )
+            == dim
+        )
+
+    def test_the_sentence_is_italic_and_the_card_has_no_hue(
+        self,
+    ) -> None:
+        drawn = _drawn_card(
+            _ITEMS[0],
+        )
+
+        assert _weight_of(
+            drawn,
+            "The King wore a black mask.",
+        ) == frozenset(
+            ("3",),
+        )
+
+        # NOTE:
+        # The weights are reset, bold, dim, italic, and strike-through; any other parameter is a hue.
+        parameters = {
+            parameter
+            for opening in findall(
+                pattern=r"\x1b\[([0-9;]*)m",
+                string=drawn,
+            )
+            for parameter in opening.split(
+                sep=";",
+            )
+        }
+
+        assert parameters <= {
+            "0",
+            "1",
+            "2",
+            "3",
+            "9",
+        }
+
+    def test_the_card_has_the_same_characters_under_no_color_and_without_any_drawing(
+        self,
+    ) -> None:
+        for study_item in _ITEMS:
+            assert _drawn_card(
+                study_item,
+                no_color=True,
+            ) == _drawn_card(
+                study_item,
+            )
+
+            stripped = sub(
+                pattern=r"\x1b\[[0-9;]*m",
+                repl="",
+                string=_drawn_card(
+                    study_item,
+                ),
+            )
+
+            assert "  dictionary    " in stripped
+
+            assert tuple(line.rstrip() for line in stripped.splitlines()) == tuple(
+                line.rstrip()
+                for line in _card_text(
+                    study_item,
+                    width=300,
+                ).splitlines()
+            )
+
+
+# NOTE:
+# A sentence, a definition, an example, and a run of related words that each need several lines at the narrowest
+# width.
+_LONG_CARDS: Final = (
+    _item(
+        _LONG_LEMMA,
+        StudyTier.FOCUS,
+        CefrLevel.B2,
+        example_sentence=_LONG_MEANING,
+        dictionary=DictionaryInformation(
+            outcome=LookupOutcome.FOUND,
+            failure_reason=None,
+            phonetic=None,
+            definitions=(
+                SelectedDefinition(
+                    text=_LONG_MEANING,
+                    example=_LONG_MEANING,
+                    part_of_speech_matched=False,
+                ),
+            ),
+        ),
+        senses=(
+            replace(
+                _sense(
+                    _LONG_MEANING,
+                    example=_LONG_MEANING,
+                ),
+                synonyms=(
+                    _LONG_MEANING,
+                    _LONG_MEANING,
+                    _LONG_MEANING,
+                ),
+                antonyms=(
+                    _LONG_MEANING,
+                    _LONG_MEANING,
+                ),
+            ),
+        ),
+    ),
+)
+
+
+@final
+class TestNothingIsCutOnACard:
+    @mark.parametrize(
+        argnames="width",
+        argvalues=_WIDTHS,
+    )
+    def test_a_long_sentence_definition_example_and_run_of_related_words_fold_whole(
+        self,
+        *,
+        width: int,
+    ) -> None:
+        console = Console(
+            width=width,
+            record=True,
+        )
+
+        render_cards(
+            items=_LONG_CARDS,
+            console=console,
+        )
+
+        text = console.export_text()
+
+        assert "…" not in text
+
+        collapsed = _words(
+            text,
+        )
+
+        assert _LONG_LEMMA in collapsed
+
+        assert all(word in collapsed for word in _LONG_MEANING.split())
+
+        # NOTE:
+        # The sentence, the definition, and the related words each stand in the place the card gives them.
+        for opening in (
+            "in the text foo bar",
+            "dictionary 1 foo bar",
+            "same as foo bar",
+            "opposite of foo bar",
+        ):
+            assert (
+                collapsed.count(
+                    opening,
+                )
+                == 1
+            ), opening
+
+        assert (
+            collapsed.count(
+                _LONG_MEANING,
+            )
+            >= 5
+        )
+
+        if width >= 80:
+            assert (
+                _widest(
+                    text,
+                )
+                <= width
+            )
+
+
+# NOTE:
+# The text of these tables as the code drew them before the cards were changed, captured by `_pinned_tables` itself,
+# so that a change to a card cannot move a table without failing the test that holds them.
+_PINNED_TABLES: Final = (
+    (
+        "",
+        "STRETCH, above B2: study these next",
+        "",
+        (
+            f" landau  noun  C2*  {_TIMES}4  a four-wheel covered carriage with a roof divided "
+            "into two parts (front and"
+        ),
+        ("                        back) that can be let down separately (WordNet; dictionary unavailable)"),
+        "",
+        f"{_TIMES}n is how often the text uses the word; each level is the word's CEFR level.",
+        "* estimated by the level model.",
+        ("Each word shows one meaning, which may not be the one the text uses; --detail lists the others."),
+    ),
+    (
+        "",
+        "FOCUS, from B1 to B2: study these first",
+        "",
+        f" mask  noun  B2   {_TIMES}2  A covering that hides the face.",
+        "",
+        "STRETCH, above B2: study these next",
+        "",
+        (f" treachery  noun  C2   {_TIMES}2  betrayal of a trust (WordNet; dictionary unavailable)"),
+        "",
+        "REVIEW, below B1: revisit any you are unsure of",
+        "",
+        f" window  noun  A1   {_TIMES}2  unknown: the dictionary was unavailable (timed out)",
+        "",
+        "KNOWN, words you said you know",
+        "",
+        f" photograph  noun  A2   {_TIMES}2  no noun meaning in WordNet",
+        "",
+        f"{_TIMES}n is how often the text uses the word; each level is the word's CEFR level.",
+        (
+            "Definitions shown under CC BY-SA 3.0 "
+            "(https://creativecommons.org/licenses/by-sa/3.0); --detail gives each one's "
+            "source."
+        ),
+    ),
+    (
+        "",
+        "STRETCH, above B2: study these next",
+        "",
+        (
+            f" landau  noun  C2*  {_TIMES}4  a four-wheel covered carriage with a roof divided "
+            "into two parts (front and"
+        ),
+        "                        back) that can be let down separately",
+        "",
+        f"{_TIMES}n is how often the text uses the word; each level is the word's CEFR level.",
+        "* estimated by the level model.",
+        ("Meanings are WordNet's, one for each word, which may not be the one the text uses; --detail lists"),
+        "the others, and the dictionary was not asked.",
+    ),
+    (
+        "",
+        "FOCUS, from B1 to B2: study these first",
+        "",
+        f" mask  noun  B2   {_TIMES}2  A covering that hides the face.",
+        "",
+        "STRETCH, above B2: study these next",
+        "",
+        f" treachery  noun  C2   {_TIMES}2  betrayal of a trust",
+        "",
+        "REVIEW, below B1: revisit any you are unsure of",
+        "",
+        f" window  noun  A1   {_TIMES}2  unknown: the dictionary was unavailable (timed out)",
+        "",
+        "KNOWN, words you said you know",
+        "",
+        f" photograph  noun  A2   {_TIMES}2  no noun meaning in WordNet",
+        "",
+        f"{_TIMES}n is how often the text uses the word; each level is the word's CEFR level.",
+        ("Meanings are WordNet's, one for each word, which may not be the one the text uses, and the"),
+        "dictionary was not asked.",
+        (
+            "Definitions shown under CC BY-SA 3.0 "
+            "(https://creativecommons.org/licenses/by-sa/3.0); --detail gives each one's "
+            "source."
+        ),
+    ),
+    (
+        "",
+        "FOCUS, from B1 to B2: study these first",
+        "",
+        f" mask  noun  B2   {_TIMES}2  A covering that hides the face.",
+        "",
+        f"{_TIMES}n is how often the text uses the word; each level is the word's CEFR level.",
+        ("Each word shows one meaning, which may not be the one the text uses; --detail lists the others."),
+        (
+            "Definitions shown under CC BY-SA 3.0 "
+            "(https://creativecommons.org/licenses/by-sa/3.0); --detail gives each one's "
+            "source."
+        ),
+    ),
+    (
+        "",
+        "FOCUS, from B1 to B2: study these first",
+        "",
+        f" mask  noun  B2   {_TIMES}2  A covering that hides the face.",
+        "",
+        f"{_TIMES}n is how often the text uses the word; each level is the word's CEFR level.",
+        ("Meanings are WordNet's, one for each word, which may not be the one the text uses; --detail lists"),
+        "the others, and the dictionary was not asked.",
+        (
+            "Definitions shown under CC BY-SA 3.0 "
+            "(https://creativecommons.org/licenses/by-sa/3.0); --detail gives each one's "
+            "source."
+        ),
+    ),
+)
+
+
+def _pinned_tables() -> tuple[tuple[str, ...], ...]:
+    """
+    The table of each of six sets of items at 100 columns, one line each with
+    its trailing spaces cut: the four outcomes of the note about other
+    meanings, the dictionary asked or not, and a word whose other meaning is a
+    second definition alone.
+    """
+
+    two_definitions = _item(
+        "mask",
+        StudyTier.FOCUS,
+        CefrLevel.B2,
+        example_sentence="The King wore a black mask.",
+        dictionary=replace(
+            _FOUND,
+            definitions=(
+                *_FOUND.definitions,
+                SelectedDefinition(
+                    text="To hide the face with a covering.",
+                    example=None,
+                    part_of_speech_matched=False,
+                ),
+            ),
+        ),
+    )
+
+    tables: list[tuple[str, ...]] = []
+
+    for (
+        asked,
+        items,
+    ) in (
+        (
+            True,
+            (_LANDAU,),
+        ),
+        (
+            True,
+            _ITEMS,
+        ),
+        (
+            False,
+            (_LANDAU,),
+        ),
+        (
+            False,
+            _ITEMS,
+        ),
+        (
+            True,
+            (two_definitions,),
+        ),
+        (
+            False,
+            (two_definitions,),
+        ),
+    ):
+        analysis = _completed(
+            include_dictionary=asked,
+            items=items,
+        )
+
+        console = Console(
+            width=100,
+            record=True,
+        )
+
+        render_items(
+            analysis=analysis,
+            items=items,
+            console=console,
+        )
+
+        tables.append(
+            tuple(line.rstrip() for line in console.export_text().splitlines()),
+        )
+
+    return tuple(
+        tables,
+    )
+
+
+@final
+class TestWhatTheCardsLeaveAlone:
+    def test_the_table_with_its_notes_and_license_line_is_what_it_was_before_the_cards_changed(
+        self,
+    ) -> None:
+        assert _pinned_tables() == _PINNED_TABLES
+
+    def test_a_card_lists_up_to_as_many_meanings_from_each_source_as_the_note_says(
+        self,
+    ) -> None:
+        assert (
+            DEFINITIONS_PER_ITEM,
+            SENSES_PER_ITEM,
+        ) == (
+            3,
+            3,
+        )
+
+    @mark.parametrize(
+        argnames=(
+            "word",
+            "level",
+        ),
+        argvalues=(
+            (
+                "mask",
+                "B2",
+            ),
+            (
+                "treachery",
+                "C2",
+            ),
+            (
+                "window",
+                "A1",
+            ),
+            (
+                "photograph",
+                "A2",
+            ),
+        ),
+    )
+    def test_the_level_and_the_count_of_a_row_are_plain_in_every_tier(
+        self,
+        *,
+        word: str,
+        level: str,
+    ) -> None:
+        match = search(
+            pattern=rf"{word}\x1b\[0m +\x1b\[2mnoun\x1b\[0m([^\x1b]*)",
+            string=_drawn(
+                cards=False,
+                no_color=False,
+            ),
+        )
+
+        assert match is not None, word
+
+        assert level in match[1], match[1]
+
+        assert f"{_TIMES}2" in match[1], match[1]
 
 
 @final
@@ -4189,7 +7006,7 @@ def _cards_on(
 
 
 @final
-class TestTheMarkOfAnOpposite:
+class TestHowAnOppositeIsWritten:
     @mark.parametrize(
         argnames="encoding",
         argvalues=(
@@ -4197,7 +7014,7 @@ class TestTheMarkOfAnOpposite:
             "iso8859-1",
         ),
     )
-    def test_an_ascii_console_marks_the_opposites_of_a_sense_with_two_characters_and_never_with_the_mark_of_a_synonym(
+    def test_an_ascii_console_writes_the_opposites_of_a_sense_in_words(
         self,
         *,
         encoding: str,
@@ -4206,26 +7023,35 @@ class TestTheMarkOfAnOpposite:
             encoding,
         )
 
-        assert "= perfidy, perfidiousness; < disloyalty; != foo, bar" in text
+        assert "same as perfidy, perfidiousness; opposite of foo, bar" in text
 
-        assert "(WordNet)  != qux" in text
+        assert "a gloss of another sense  opposite of qux" in text
 
         assert "\N{NOT EQUAL TO}" not in text
 
-        assert "= foo" not in text.replace(
-            "!= foo",
-            "",
+        assert "!=" not in text
+
+        # NOTE:
+        # No related word is introduced by the mark of a synonym or of a broader term any longer.
+        assert (
+            search(
+                pattern=r"(^|\s\s)[=<]\s",
+                string=text,
+            )
+            is None
         )
 
-    def test_a_console_that_writes_utf_8_marks_them_as_it_always_has(
+    def test_a_console_that_writes_utf_8_writes_them_in_words_too(
         self,
     ) -> None:
         text = _cards_on(
             "utf-8",
         )
 
-        assert "= perfidy, perfidiousness; < disloyalty; \N{NOT EQUAL TO} foo, bar" in text
+        assert "same as perfidy, perfidiousness; opposite of foo, bar" in text
 
-        assert "(WordNet)  \N{NOT EQUAL TO} qux" in text
+        assert "a gloss of another sense  opposite of qux" in text
+
+        assert "\N{NOT EQUAL TO}" not in text
 
         assert "!=" not in text
