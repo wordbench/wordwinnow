@@ -121,6 +121,7 @@ class OperatorProgress:
     ) -> None:
         self._line: Final = TerminalProgress(
             console=console,
+            refresh_per_second=refresh_per_second,
         )
 
         self._console: Final = console

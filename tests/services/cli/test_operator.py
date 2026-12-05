@@ -66,6 +66,9 @@ from rich.console import (
 from rich.panel import (
     Panel,
 )
+from rich.progress import (
+    SpinnerColumn,
+)
 from rich.text import (
     Text,
 )
@@ -1598,6 +1601,67 @@ class TestOperatorProgress:
         self,
     ) -> None:
         assert RECOVERY_JITTER == _RECOVERY_JITTER
+
+
+@final
+class TestTheOperatorsLineSpinsAtTheViewsRate:
+    @mark.parametrize(
+        argnames="refresh_per_second",
+        argvalues=(
+            1,
+            10,
+        ),
+    )
+    def test_each_redraw_shows_the_next_frame(
+        self,
+        *,
+        refresh_per_second: int,
+    ) -> None:
+        column = OperatorProgress(
+            console=_terminal(
+                StringIO(),
+            ),
+            refresh_per_second=refresh_per_second,
+        )._line.line.columns[0]
+
+        assert isinstance(
+            column,
+            SpinnerColumn,
+        )
+
+        spinner = column.spinner
+
+        # TEST:
+        # The frames are read from the spinner, since the frames themselves are pinned beside the line's own tests; a
+        # first render at time 0 sets the start, and each later one falls in the middle of a redraw's interval.
+        frames = "".join(
+            spinner.frames,
+        )
+
+        spinner.render(
+            time=0,
+        )
+
+        drawn = ""
+
+        for step in range(
+            2
+            * len(
+                frames,
+            ),
+        ):
+            frame = spinner.render(
+                time=(step + 0.5) / refresh_per_second,
+            )
+
+            assert isinstance(
+                frame,
+                Text,
+            )
+
+            drawn += frame.plain
+
+        assert drawn == frames * 2
 
 
 @final

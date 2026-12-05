@@ -66,6 +66,9 @@ from rich.progress import (
     Task,
     TaskID,
 )
+from rich.spinner import (
+    Spinner,
+)
 from rich.table import (
     Column,
     Table,
@@ -925,6 +928,31 @@ def _unwrapped() -> Column:
     )
 
 
+# NOTE:
+# Rich picks a spinner's frame from the clock, at the frame's own interval, whatever the display's redraw rate, so a
+# spinner left at its own speed jumps several frames between two redraws a second apart.
+#
+# One frame lasts one redraw when the speed is the frame's interval, in seconds, times the redraws a second: a speed
+# on the clock, so that a line rendered more than once for a redraw still shows one frame for one instant.
+def _one_frame_per_redraw(
+    spinner_name: str,
+    refresh_per_second: float,
+    /,
+) -> float:
+    """
+    The speed at which the spinner of this name moves one frame at each redraw
+    of a display that redraws `refresh_per_second` times a second.
+    """
+
+    return (
+        Spinner(
+            name=spinner_name,
+        ).interval
+        / 1000
+        * refresh_per_second
+    )
+
+
 def _wanted(
     *,
     console: Console,
@@ -1010,6 +1038,8 @@ class TerminalProgress:
         refresh_per_second: float = 10,
         clock: Callable[[], datetime] = local_now,
     ) -> None:
+        spinner_name = "line" if console.options.ascii_only else "dots"
+
         # NOTE:
         # No percentage, and a time left only for the dictionary stage: the steps of other phases can differ a
         # hundredfold in length, as the level experiment's candidates do, so a count and the time spent are the only
@@ -1017,8 +1047,12 @@ class TerminalProgress:
         # so its recent pace says when it may finish.
         self._progress: Final = _Line(
             SpinnerColumn(
-                spinner_name="line" if console.options.ascii_only else "dots",
+                spinner_name=spinner_name,
                 style="none",
+                speed=_one_frame_per_redraw(
+                    spinner_name,
+                    refresh_per_second,
+                ),
                 table_column=_unwrapped(),
             ),
             ClockColumn(

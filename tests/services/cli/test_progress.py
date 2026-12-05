@@ -36,6 +36,15 @@ from pytest import (
 from rich.console import (
     Console,
 )
+from rich.progress import (
+    SpinnerColumn,
+)
+from rich.spinner import (
+    Spinner,
+)
+from rich.text import (
+    Text,
+)
 
 from tests.fakes.ports import (
     EPOCH,
@@ -1513,6 +1522,171 @@ class TestTheLineOnATerminalThatIsNotUtf8:
         ) <= frozenset(
             _BRAILLE,
         ), cells
+
+
+def _spinner_of(
+    encoding: str,
+    refresh_per_second: float,
+    /,
+) -> Spinner:
+    """
+    The spinner of the line a terminal whose stream has `encoding` gets at
+    `refresh_per_second`.
+    """
+
+    column = TerminalProgress(
+        console=Console(
+            force_terminal=True,
+            force_interactive=True,
+            file=TextIOWrapper(
+                buffer=BytesIO(),
+                encoding=encoding,
+                errors="backslashreplace",
+            ),
+            width=160,
+        ),
+        refresh_per_second=refresh_per_second,
+    ).line.columns[0]
+
+    assert isinstance(
+        column,
+        SpinnerColumn,
+    )
+
+    return column.spinner
+
+
+def _frame_at(
+    spinner: Spinner,
+    time: float,
+    /,
+) -> str:
+    frame = spinner.render(
+        time=time,
+    )
+
+    assert isinstance(
+        frame,
+        Text,
+    )
+
+    return frame.plain
+
+
+@final
+class TestTheSpinnerMovesOneFramePerRedraw:
+    @mark.parametrize(
+        argnames="refresh_per_second",
+        argvalues=(
+            1,
+            10,
+        ),
+    )
+    @mark.parametrize(
+        argnames=(
+            "encoding",
+            "frames",
+        ),
+        argvalues=(
+            (
+                "utf-8",
+                _BRAILLE,
+            ),
+            (
+                "ascii",
+                _LINE_FRAMES,
+            ),
+        ),
+    )
+    def test_each_redraw_shows_the_next_frame(
+        self,
+        *,
+        encoding: str,
+        frames: str,
+        refresh_per_second: int,
+    ) -> None:
+        spinner = _spinner_of(
+            encoding,
+            refresh_per_second,
+        )
+
+        # TEST:
+        # A first render at time 0 sets the spinner's start, and each later one falls in the middle of a redraw's
+        # interval, where no rounding in Rich's arithmetic can move the frame, as it can at the redraw's own instant.
+        _frame_at(
+            spinner,
+            0,
+        )
+
+        turns = len(
+            frames,
+        )
+
+        assert "".join(
+            _frame_at(
+                spinner,
+                (step + 0.5) / refresh_per_second,
+            )
+            for step in range(
+                2 * turns,
+            )
+        ) == (frames * 2)
+
+    @mark.parametrize(
+        argnames="refresh_per_second",
+        argvalues=(
+            1,
+            10,
+        ),
+    )
+    def test_a_line_that_is_rendered_twice_for_one_instant_shows_one_frame(
+        self,
+        *,
+        refresh_per_second: int,
+    ) -> None:
+        spinner = _spinner_of(
+            "utf-8",
+            refresh_per_second,
+        )
+
+        _frame_at(
+            spinner,
+            0,
+        )
+
+        for step in range(
+            2
+            * len(
+                _BRAILLE,
+            ),
+        ):
+            time = (step + 0.5) / refresh_per_second
+
+            assert _frame_at(
+                spinner,
+                time,
+            ) == _frame_at(
+                spinner,
+                time,
+            )
+
+    def test_a_line_redraws_ten_times_a_second_unless_it_is_told_otherwise(
+        self,
+    ) -> None:
+        assert (
+            TerminalProgress(
+                console=Console(),
+            ).line.live.refresh_per_second
+            == 10
+        )
+
+        assert (
+            TerminalProgress(
+                console=Console(),
+                refresh_per_second=1,
+            ).line.live.refresh_per_second
+            == 1
+        )
 
 
 @final
