@@ -55,8 +55,8 @@ REFERENCE_CITATIONS: Final = (
     (
         "        CEFR-J Vocabulary Profile 1.5, by Tono Laboratory, Tokyo University of Foreign Studies, cited as "
         '"The CEFR-J Wordlist Version 1.5. Compiled by Yukio Tono, Tokyo University of Foreign Studies." under its '
-        'terms: "CEFR-J vocabulary and grammar profile datasets can be used for research and commercial purposes '
-        'with no charge, provided that you cite the dataset properly."'
+        'terms: "the list can be used for both research and commercial purposes with a proper acknowledgement of the '
+        'source."'
     ),
     (
         "        Octanove Vocabulary Profile C1/C2 1.0, by Octanove Labs, under the Creative Commons "

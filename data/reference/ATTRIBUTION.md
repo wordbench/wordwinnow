@@ -19,9 +19,11 @@ Columns: `headword`, `pos`, `CEFR`, `CoreInventory 1`, `CoreInventory 2`, `Thres
 
 Copyright: Tono Laboratory, Tokyo University of Foreign Studies.
 
-Terms of use, as published by the distributor: "CEFR-J vocabulary and grammar
-profile datasets can be used for research and commercial purposes with no
-charge, provided that you cite the dataset properly."
+Terms of use, in Tono Laboratory's own words on the list's download page,
+<http://www.cefr-j.org/download.html>, as the Internet Archive's copies of
+2019-12-12 and 2025-12-03 give them: "The copyright of this wordlist belongs
+to Tono Laboratory at TUFS, but the list can be used for both research and
+commercial purposes with a proper acknowledgement of the source."
 
 Citation: The CEFR-J Wordlist Version 1.5. Compiled by Yukio Tono, Tokyo
 University of Foreign Studies.
