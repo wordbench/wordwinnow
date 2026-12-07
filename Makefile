@@ -59,8 +59,8 @@ GITLEAKS_VERSION := 8.30.1
 
 GITLEAKS_RELEASE := https://github.com/gitleaks/gitleaks/releases/tag/v$(GITLEAKS_VERSION)
 
-.PHONY: help setup nltk-data model format format-check lint typecheck conventions test test-integration test-installed \
-	secrets verify check-commits drift hooks build up up-full down reset demo
+.PHONY: help setup nltk-data model format format-check lint typecheck conventions test test-integration \
+	test-installed secrets verify check-commits drift hooks build example-report up up-full down reset demo
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | \
@@ -94,7 +94,7 @@ typecheck: ## Run the type checker
 
 conventions: ## Run the vendored checker, positive control first
 	$(CHECK) --self-test
-	$(CHECK) $(PROSE) $(NOTEBOOKS) wordwinnow tests stack $(SUPPLY_CHAIN)
+	$(CHECK) $(PROSE) $(NOTEBOOKS) wordwinnow tests stack release $(SUPPLY_CHAIN)
 
 test: ## Run the tests that need no backing service
 	$(RUN) pytest -m "not integration and not live and not installed"
@@ -155,6 +155,13 @@ hooks: ## Point this clone at the repository's Git hooks
 
 build: ## Build the wheel and the source distribution into dist/
 	uv build
+
+# NOTE:
+# The program installs the wheel it builds from this tree as the README says, so it needs `uv`, the network, and a
+# tree in the state a release candidate is in: the version and the README's tags set, and the version commit not yet
+# made.
+example-report: ## Write docs/example-report.md from the wheel built here (needs the network)
+	$(RUN) python3 release/example_report.py
 
 # NOTE:
 # Both targets first write the stack's generated passwords into `.env`, where they are absent, and then check what
