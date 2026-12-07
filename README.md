@@ -15,55 +15,27 @@ beyond you for now.
 Wordwinnow reads the text, gives every word a [CEFR](https://www.coe.int/en/web/common-european-framework-reference-languages) level, and places each
 word against the level you have and the level you are working toward.
 
+It is for a learner of English at about A2 to B2 who is comfortable typing
+commands in a terminal, on macOS or Linux; it is not tested on Windows.
+
+It does not translate, and the meaning it gives a word is one candidate, which
+may not be the meaning the text uses.
+
 > **The word has a level.**
 >
 > **The learner has a goal.**
 >
 > **The tier is where they meet.**
 
-To winnow is to separate grain from chaff by letting the wind carry off what
-is light; Wordwinnow does that to a text, with what you tell it about yourself
-as the wind, and separates the words that deserve your attention now from the
-ones to keep for later and the ones you likely know already.
-
-The name is *word* and *winnow*.
-
-Split another way, it also spells *word, win, now*, a second reading that is
-there on purpose: the words you can win from a text you want to read, while
-you read it.
-
 It points; you decide which words to learn, and the learning stays yours.
 
-It reads a text one word at a time, gives each word one level for each part of
-speech it takes, and knows you by three facts: your level, the level you are
-working toward, and the words you already know; [`docs/product.md`](https://github.com/wordbench/wordwinnow/blob/v2.4.0/docs/product.md) says who
-that serves, what it costs, and how it relates to Wordbench, and
-[`data/corpus/README.md`](https://github.com/wordbench/wordwinnow/blob/v2.4.0/data/corpus/README.md) tells where the idea came from.
+For the engineering behind it, [How it is built](#how-it-is-built) shows the same pipeline as
+services over PostgreSQL, Kafka, Redis, and ClickHouse, a view of its
+dictionary client at work, and the experiment that chose its level model.
 
-## What it does
+## What you get
 
-Give it a text and three facts about yourself: your level, your target level,
-and the words you already know.
-
-It answers with the vocabulary of the text in study order, each word with its
-level and its meaning, and, on its card, the sentence it appeared in.
-
-```mermaid
-flowchart LR
-    T["a text"] --> L["sentences, tokens,\ntags, lemmas"]
-    L --> V["vocabulary items"]
-    V --> S["WordNet senses"]
-    S --> D["a CEFR level per word:\nreference list, model,\nor frequency heuristic"]
-    D --> E["Free Dictionary\ndefinitions, examples,\npronunciation"]
-    E --> W["winnowing:\nFOCUS, STRETCH,\nREVIEW, KNOWN"]
-    P["the learner:\nlevel, target,\nknown words"] --> W
-```
-
-The text can be a file of your own, in plain text, Markdown, SRT, or WebVTT,
-or one of the New York Times sources the tool fetches for you.
-
-The report is a table, one card per word, JSON or CSV for another program, or
-flashcards for Anki or Quizlet.
+![The story's opening, its study list at A2, a card, known words, flashcards, C1](docs/images/demo.gif)
 
 ## Running it
 
@@ -82,13 +54,75 @@ curl -sSfL https://raw.githubusercontent.com/wordbench/wordwinnow/v2.4.0/data/co
 Installing needs [uv](https://docs.astral.sh/uv/), and `--python 3.14` names the Python version Wordwinnow
 is tested on, which uv fetches if your system lacks it.
 
+If you do not have uv yet, [its installer](https://docs.astral.sh/uv/getting-started/installation/) is one command.
+
+Installing downloads about 120 to 150 MB, depending on the system, and more
+when uv fetches Python too; `wordwinnow setup` downloads about 17 MB more.
+
+The report then takes seconds; without `--no-dictionary`, every word to study is
+first a question to the dictionary, so a new text takes minutes.
+
 Those commands install the command, set it up, and analyze "A Scandal in
 Bohemia," the first Sherlock Holmes short story, in one process against a
 SQLite file in your user data directory, for a learner at A2 working toward
 B1, with the level model `wordwinnow setup` trains for the words the reference
 lists do not cover; [`data/corpus/README.md`](https://github.com/wordbench/wordwinnow/blob/v2.4.0/data/corpus/README.md) says why it is this story.
 
-![The story's opening, its study list at A2, a card, known words, flashcards, C1](docs/images/demo.gif)
+[`docs/getting-started.md`](docs/getting-started.md) takes it from here.
+
+## What it does
+
+Give it a text and three facts about yourself: your level, your target level,
+and the words you already know.
+
+It answers with the vocabulary of the text in study order, each word with its
+level and one candidate meaning, and, on its card, the first sentence of the
+text that uses it, then some of the word's meanings, those the analysis kept.
+
+The text can be a file of your own, in plain text, Markdown, SRT, or WebVTT,
+or one of the New York Times sources the tool fetches for you.
+
+The report is a table, one card per word, JSON or CSV for another program, or
+flashcards for Anki or Quizlet.
+
+It reads a text one word at a time, gives each word one level for each part of
+speech it takes, and knows you by three facts: your level, the level you are
+working toward, and the words you already know; [`docs/product.md`](https://github.com/wordbench/wordwinnow/blob/v2.4.0/docs/product.md) says who
+that serves, what it costs, and how it relates to Wordbench, and
+[`data/corpus/README.md`](https://github.com/wordbench/wordwinnow/blob/v2.4.0/data/corpus/README.md) tells where the idea came from.
+
+## The name
+
+To winnow is to separate grain from chaff by letting the wind carry off what
+is light; Wordwinnow does that to a text, with what you tell it about yourself
+as the wind, and separates the words that deserve your attention now from the
+ones to keep for later and the ones you likely know already.
+
+The name is *word* and *winnow*.
+
+Split another way, it also spells *word, win, now*, a second reading that is
+there on purpose: the words you can win from a text you want to read, while
+you read it.
+
+## How it is built
+
+```mermaid
+flowchart LR
+    T["a text"] --> L["sentences, tokens,\ntags, lemmas"]
+    L --> V["vocabulary items"]
+    V --> S["WordNet senses"]
+    S --> D["a CEFR level per word:\nreference list, model,\nor frequency heuristic"]
+    D --> E["Free Dictionary\ndefinitions, examples,\npronunciation"]
+    E --> W["winnowing:\nFOCUS, STRETCH,\nREVIEW, KNOWN"]
+    P["the learner:\nlevel, target,\nknown words"] --> W
+```
+
+The level model, for the words the reference lists do not cover, was chosen by
+cross-validation in [a notebook](https://github.com/wordbench/wordwinnow/blob/v2.4.0/notebooks/cefr_level_classification.ipynb) that also scores it against three baselines
+on list words held out from its training; anyone can rerun it from a clone.
+
+[`docs/domain.md`](https://github.com/wordbench/wordwinnow/blob/v2.4.0/docs/domain.md#the-level-model) gives its numbers, and what they leave out: the model is
+tested on words from the lists, and used on the words outside them.
 
 From a clone, `make up-full` starts the distributed mode, where the same
 pipeline runs as services over PostgreSQL, Kafka, Redis, and ClickHouse, and
@@ -125,8 +159,6 @@ Every meaning and related word the two recordings show is WordNet's, the
 stand-in's definitions included, under Princeton University's WordNet 3.0
 license, which [`NOTICE`](https://github.com/wordbench/wordwinnow/blob/v2.4.0/NOTICE) reproduces with the citation Princeton calls for.
 
-[`docs/getting-started.md`](docs/getting-started.md) takes it from here.
-
 ## How the code is organized
 
 The code keeps the rules about words and learners apart from the technologies
@@ -140,8 +172,8 @@ the lexical network, the stores, the message bus.
 
 The analysis itself only ever sees the text, so another endpoint of The New
 York Times is one adapter, its two entries in the composition root, and the
-topic the command line's help names for it;
-[`docs/architecture.md`](https://github.com/wordbench/wordwinnow/blob/v2.4.0/docs/architecture.md) says what another provider takes.
+topic the command line's help names for it; [`docs/architecture.md`](https://github.com/wordbench/wordwinnow/blob/v2.4.0/docs/architecture.md) says what
+another provider takes.
 
 ## Documentation
 
@@ -155,13 +187,16 @@ Start at [`docs/README.md`](https://github.com/wordbench/wordwinnow/blob/v2.4.0/
 | [`docs/architecture.md`](https://github.com/wordbench/wordwinnow/blob/v2.4.0/docs/architecture.md) | Layers, ports, adapters, events, and one analysis end to end |
 | [`docs/operating.md`](https://github.com/wordbench/wordwinnow/blob/v2.4.0/docs/operating.md) | The commands, the configuration, watching it, recovering it |
 | [`docs/performance.md`](https://github.com/wordbench/wordwinnow/blob/v2.4.0/docs/performance.md) | What was measured, and what to run for it |
+| [`notebooks/cefr_level_classification.ipynb`](https://github.com/wordbench/wordwinnow/blob/v2.4.0/notebooks/cefr_level_classification.ipynb) | The experiment that chose the level model, which a clone reruns |
 
 ## Status
 
-Wordwinnow has been public since v1.0.0 and is maintained intermittently, on
-no fixed schedule: an error found in it may still be corrected, and a later
-release may still add to what it does; my later work on the same problem is
-Wordbench, a separate project, as [`docs/product.md`](https://github.com/wordbench/wordwinnow/blob/v2.4.0/docs/product.md) explains.
+Wordwinnow has been public since v1.0.0 and is maintained on no fixed
+schedule: errors found in it are corrected or named among a release's known
+limitations, and releases still add to what it does.
+
+My later work on the same problem, Wordbench, is a separate project and not
+yet public; [`docs/product.md`](https://github.com/wordbench/wordwinnow/blob/v2.4.0/docs/product.md) says how the two relate.
 
 Its license does not permit changing the code, so it takes no pull requests;
 [an issue](https://github.com/wordbench/wordwinnow/issues) is the way to report an error.

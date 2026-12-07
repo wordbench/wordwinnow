@@ -7,6 +7,7 @@ Each document here answers one question and owns the answer.
 | What is Wordwinnow, and who is it for? | [`product.md`](product.md) |
 | How do I get it running? | [`getting-started.md`](getting-started.md) |
 | What do the terms mean, and how does a word get its level? | [`domain.md`](domain.md) |
+| How was the level model chosen, and how do I rerun the experiment? | [`notebooks/cefr_level_classification.ipynb`](../notebooks/cefr_level_classification.ipynb) |
 | How is the system structured, and why is each technology in it? | [`architecture.md`](architecture.md) |
 | How do I operate it? | [`operating.md`](operating.md) |
 | How fast is it, and what was measured? | [`performance.md`](performance.md) |
