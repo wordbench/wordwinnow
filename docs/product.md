@@ -53,53 +53,6 @@ No reference list has *winnow*, the level model places it at C2, and a B1
 learner finds it among the STRETCH words, glossed "separate the chaff from by
 using air currents."
 
-### Wordwinnow and Wordbench
-
-Wordwinnow is the earlier of two projects in one line of my work on learning
-vocabulary from real texts; Wordbench, the later one, is a separate project,
-more mature and built around the product.
-
-Wordwinnow continues an academic prototype of mine, which turned a text into
-flashcards on its own and chose the words for the learner; Wordbench grew from
-the same line of work, and neither project is a version of the other.
-
-Wordwinnow was shaped by its technologies, and by the requirements of the
-course it was built for, more than by its learner: the system came first, and
-the product took the form that let a distributed system be built, measured,
-and reasoned about.
-
-That made it a sound exercise in systems engineering and a limited product,
-and I count it as a mistake worth naming: it answers well how to build such a
-system, and less well what a learner most needs from one.
-
-Its question is the engineering one: how to build, and reason about, a system
-that takes its texts in through outside providers, spreads the work across
-services, survives their failures, and stays correct when work is repeated.
-
-Answering it is where I learned to draw a domain's boundaries, to keep
-providers behind ports and adapters, to let services talk through events, to
-make repeated work harmless, and to watch a pipeline of processes through its
-metrics, traces, and logs.
-
-It keeps the prototype's simple product model, one level for a word and one
-for the learner, whose cost this page sets out, and departs from the prototype
-where a learner feels it most: Wordwinnow points, and leaves every decision
-about learning to you.
-
-Wordbench reverses the order on purpose: it starts from the product question,
-what a vocabulary tool should actually help a learner do and which decisions
-must stay the learner's, and chooses its technology to serve the answer.
-
-The lesson I take from the two is plain: when the technology is chosen first,
-the product bends to fit it, so in building a product the problem has to come
-first and the technology has to follow.
-
-Within Wordwinnow, that lesson does not make any one technology arbitrary:
-each still has to answer a concrete problem of the running system, and
-[`architecture.md`](architecture.md#why-each-technology-is-here) names that problem for each one, including those that go
-beyond what one learner needs, and shows where the technology shaped the
-domain.
-
 ## Who it is for
 
 A learner at roughly A2 to B2 who brings their own texts: an article, a
@@ -336,3 +289,51 @@ travels with the words.
 - Multi-word expressions and word-sense disambiguation.
 - A graphical or web interface; one would be another client of the intake
   service's HTTP API, as the command line's remote mode is.
+
+## How it came to be
+
+Wordwinnow is the earlier of two projects in one line of my work on learning
+vocabulary from real texts; Wordbench, the later one, is a separate project,
+not yet public, built around the product question.
+
+Wordwinnow continues an academic prototype of mine, which turned a text into
+flashcards on its own and chose the words for the learner; Wordbench grew from
+the same line of work, and neither project is a version of the other.
+
+Wordwinnow was shaped by its technologies, and by the requirements of the
+course it was built for, more than by its learner: the system came first, and
+the product took the form that let a distributed system be built, measured,
+and reasoned about.
+
+That made it a sound exercise in systems engineering, with the limits as a
+product that [What it does poorly](#what-it-does-poorly) sets out, and I count the order, the system
+before the learner, as a mistake worth naming: it answers well how to build
+such a system, and less well what a learner most needs from one.
+
+Its question is the engineering one: how to build, and reason about, a system
+that takes its texts in through outside providers, spreads the work across
+services, survives their failures, and stays correct when work is repeated.
+
+Answering it is where I learned to draw a domain's boundaries, to keep
+providers behind ports and adapters, to let services talk through events, to
+make repeated work harmless, and to watch a pipeline of processes through its
+metrics, traces, and logs.
+
+It keeps the prototype's simple product model, one level for a word and one
+for the learner, whose cost this page sets out, and departs from the prototype
+where a learner feels it most: Wordwinnow points, and leaves every decision
+about learning to you.
+
+Wordbench reverses the order on purpose: it starts from the product question,
+what a vocabulary tool should actually help a learner do and which decisions
+must stay the learner's, and chooses its technology to serve the answer.
+
+The lesson I take from the two is plain: when the technology is chosen first,
+the product bends to fit it, so in building a product the problem has to come
+first and the technology has to follow.
+
+Within Wordwinnow, that lesson does not make any one technology arbitrary:
+each still has to answer a concrete problem of the running system, and
+[`architecture.md`](architecture.md#why-each-technology-is-here) names that problem for each one, including those that go
+beyond what one learner needs, and shows where the technology shaped the
+domain.
