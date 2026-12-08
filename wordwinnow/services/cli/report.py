@@ -1612,7 +1612,7 @@ def render_cards(
                     style=_WORD_STYLES[study_item.tier],
                 ),
                 f"  {study_item.item.part_of_speech}  {study_item.level.level} ({source})  "
-                f"x{study_item.item.occurrence_count}",
+                f"{_TIMES}{study_item.item.occurrence_count}",
             ),
         )
 

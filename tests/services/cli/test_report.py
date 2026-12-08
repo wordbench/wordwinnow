@@ -146,6 +146,9 @@ from wordwinnow.services.cli.report import (
     to_json,
     visible,
 )
+from wordwinnow.services.cli.terminal_text import (
+    keep_cells_on,
+)
 from wordwinnow.services.intake.schemas import (
     AnalysisOut,
     AnalysisRequest,
@@ -3297,7 +3300,7 @@ class TestTheCards:
 
         assert lines[0] == ""
 
-        assert lines[1].rstrip() == "focus  mask  noun  B2 (reference list)  x2"
+        assert lines[1].rstrip() == f"focus  mask  noun  B2 (reference list)  {_TIMES}2"
 
         assert lines[2].rstrip() == "  /mɑːsk/"
 
@@ -4822,7 +4825,7 @@ class TestTheOrderOfACard:
             ), generated.item
 
             assert text.splitlines()[1].startswith(
-                "focus  foo  noun  B2 (reference list)  x2",
+                f"focus  foo  noun  B2 (reference list)  {_TIMES}2",
             )
 
             for phrase in _NOT_SAID:
@@ -4839,7 +4842,7 @@ class TestTheOrderOfACard:
             width=80,
         ).splitlines()
 
-        assert lines[1].rstrip() == "focus  mask  noun  B2 (reference list)  x2"
+        assert lines[1].rstrip() == f"focus  mask  noun  B2 (reference list)  {_TIMES}2"
 
         assert lines[2].rstrip() == "  /mɑːsk/"
 
@@ -6984,6 +6987,13 @@ def _cards_on(
         ),
         width=300,
         record=True,
+    )
+
+    # NOTE:
+    # The stream as every command has it: the root callback sets the rule on standard output before a command writes a
+    # card, so the multiplication sign of a card's count is written as `x` where the stream cannot encode it.
+    keep_cells_on(
+        streams=(console.file,),
     )
 
     render_cards(

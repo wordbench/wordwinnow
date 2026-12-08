@@ -6342,6 +6342,74 @@ class TestATerminalThatIsNotUtf8:
 
         assert not any(character in written for character in b"\x93\x94\x91\x92")
 
+    @mark.parametrize(
+        argnames=(
+            "runner",
+            "encoding",
+            "line",
+        ),
+        argvalues=(
+            (
+                _UTF_8_RUNNER,
+                "utf-8",
+                "focus  caf\N{LATIN SMALL LETTER E WITH ACUTE}  noun  A1 (reference list)  \N{MULTIPLICATION SIGN}1",
+            ),
+            (
+                _LATIN_1_RUNNER,
+                "iso8859-1",
+                "focus  caf\N{LATIN SMALL LETTER E WITH ACUTE}  noun  A1 (reference list)  \N{MULTIPLICATION SIGN}1",
+            ),
+            (
+                _ASCII_RUNNER,
+                "ascii",
+                "focus  cafe  noun  A1 (reference list)  x1",
+            ),
+        ),
+        ids=(
+            "utf-8",
+            "iso-8859-1",
+            "us-ascii",
+        ),
+    )
+    def test_a_card_writes_its_count_with_the_sign_of_the_table_where_the_stream_encodes_it(
+        self,
+        *,
+        workspace: Path,
+        runner: CliRunner,
+        encoding: str,
+        line: str,
+    ) -> None:
+        (workspace / "t.txt").write_text(
+            data=_UNENCODABLE_TEXT,
+            encoding="utf-8",
+        )
+
+        result = runner.invoke(
+            app=app,
+            args=[
+                "analyze",
+                "t.txt",
+                "--local",
+                "--no-dictionary",
+                "--level",
+                "A1",
+                "--detail",
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+
+        # NOTE:
+        # ISO-8859-1 decodes every byte, so decoding cannot fail there; the exact line shows the sign, in the one byte
+        # that encoding gives it.
+        #
+        # The rule every command sets writes `x` on a stream that cannot encode the sign.
+        lines = result.stdout_bytes.decode(
+            encoding=encoding,
+        ).splitlines()
+
+        assert any(text.rstrip() == line for text in lines), lines
+
     def test_the_title_of_a_text_read_from_standard_input_quotes_it_with_the_plain_quotation_marks(
         self,
         *,
