@@ -5,6 +5,7 @@ Each document here answers one question and owns the answer.
 | Question | Document |
 | --- | --- |
 | What is Wordwinnow, and who is it for? | [`product.md`](product.md) |
+| What does a real analysis look like, as a representative, unedited overview table and detailed cards for 40 of its words? | [`example-report.md`](example-report.md) |
 | How do I get it running? | [`getting-started.md`](getting-started.md) |
 | What do the terms mean, and how does a word get its level? | [`domain.md`](domain.md) |
 | How was the level model chosen, and how do I rerun the experiment? | [`notebooks/cefr_level_classification.ipynb`](../notebooks/cefr_level_classification.ipynb) |
