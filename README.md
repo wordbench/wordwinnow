@@ -35,7 +35,7 @@ dictionary client at work, and the experiment that chose its level model.
 
 ## What you get
 
-![The story's opening, its study list at A2, a card, known words, flashcards, C1](docs/images/demo.gif)
+![The story's opening, its A2 study list, two cards, known words, flashcards, C1](docs/images/demo.gif)
 
 ## Running it
 
